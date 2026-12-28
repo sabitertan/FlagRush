@@ -193,6 +193,18 @@ namespace FlagRush
         public bool CanEnter(Soldier s) =>
             Alive && Driver == null && s.Alive && s.Vehicle == null && (s.Carrying == null || AllowsFlagCarrier);
 
+        /// <summary>Max speed at which an enemy driver can be pulled out of an open vehicle.</summary>
+        public const float HijackSpeed = 6f;
+
+        /// <summary>
+        /// A player can take a vehicle a bot is driving: a teammate hands it over, an enemy can be thrown out of a
+        /// slow open vehicle (tanks are closed, so destroy those).
+        /// </summary>
+        public bool CanTakeOver(Soldier s) =>
+            Alive && Driver != null && !Driver.isHuman && Driver != s && s.isHuman && s.Alive && s.Vehicle == null &&
+            (s.Carrying == null || AllowsFlagCarrier) &&
+            (Driver.team == s.team || (!ProtectsDriver && Velocity.magnitude < HijackSpeed));
+
         public void SetDriver(Soldier s)
         {
             Driver = s;

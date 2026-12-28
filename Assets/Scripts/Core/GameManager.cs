@@ -659,7 +659,7 @@ namespace FlagRush
             if (by == Player) ShowBanner("+ " + PowerUp.LabelOf(p.type), PowerUp.ColorOf(p.type), 1.2f);
         }
 
-        void ShowBanner(string text, Color c, float time)
+        public void ShowBanner(string text, Color c, float time)
         {
             Banner = text;
             BannerColor = c;

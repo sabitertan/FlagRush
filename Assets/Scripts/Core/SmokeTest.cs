@@ -23,12 +23,13 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false, climb = false;
+            bool spectate = false, climb = false, take = false;
             int map = -1;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "-smokeSpectate") spectate = true;
                 if (args[i] == "-smokeClimb") climb = true;
+                if (args[i] == "-smokeTake") take = true;
                 if (i + 1 >= args.Length) continue;
                 if (args[i] == "-smokeOut") outDir = args[i + 1];
                 if (args[i] == "-smokeMap") int.TryParse(args[i + 1], out map);
@@ -50,6 +51,7 @@ namespace FlagRush
             PlayerPrefs.SetInt("FR3_Map", savedMap);   // don't leave the test's map choice in the player's settings
             start = Time.realtimeSinceStartup;
             if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
+            if (take) { var tp = gameObject.AddComponent<TakeProbe>(); tp.smoke = this; tp.outDir = outDir; }
             Write("[SMOKE] started mode=" + gm.mode + " out=" + Path.GetFullPath(outDir) + " duration=" + duration);
         }
 
@@ -190,6 +192,62 @@ namespace FlagRush
         void Update()
         {
             if (driving && p != null) p.SetInput(new SoldierInput { move = drive, switchTo = -1 });
+        }
+    }
+
+    /// <summary>
+    /// -smokeTake: takes over the player, waits for bots to drive vehicles, stands next to one and presses use.
+    /// Logs whether the player ended up driving (teammate hand-over and enemy hijack).
+    /// </summary>
+    public class TakeProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+        public string outDir;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.Player == null) yield return null;
+            var p = gm.Player;
+            var bb = p.GetComponent<BotBrain>();
+            if (bb != null) bb.enabled = false;
+            p.SetInput(new SoldierInput { switchTo = -1 });
+            int tries = 0;
+            float until = Time.time + 80f;
+            while (tries < 4 && Time.time < until)
+            {
+                yield return new WaitForSeconds(0.5f);
+                if (gm.State != GState.Playing || !p.Alive || p.Vehicle != null)
+                {
+                    if (p.Vehicle != null) { p.SetInput(new SoldierInput { use = true, switchTo = -1 }); yield return null; p.SetInput(new SoldierInput { switchTo = -1 }); }
+                    continue;
+                }
+                Vehicle v = null;
+                foreach (var c in gm.Vehicles)
+                    if (c.Alive && c.Driver != null && !c.Driver.isHuman && (c.Driver.team == p.team || !c.ProtectsDriver)) { v = c; break; }
+                if (v == null) continue;
+                tries++;
+                string who = v.Driver.label + (v.Driver.team == p.team ? " (ally)" : " (enemy)");
+                // Make it slow enough to hijack, then stand beside it.
+                var rb = v.GetComponent<Rigidbody>();
+                if (rb != null) rb.linearVelocity = Vector3.zero;
+                var cc = p.GetComponent<CharacterController>();
+                cc.enabled = false;
+                p.transform.position = v.transform.position - v.transform.right * (v.Radius * 0.6f + 1.2f) + Vector3.up * 0.3f;
+                cc.enabled = true;
+                yield return null;
+                var near = p.NearestEnterable();
+                var old = v.Driver;
+                // One frame of "use", like a real key press (holding it would get straight back out).
+                p.SetInput(new SoldierInput { use = true, switchTo = -1 });
+                yield return null;
+                p.SetInput(new SoldierInput { switchTo = -1 });
+                yield return new WaitForSeconds(0.3f);
+                bool ok = p.Vehicle == v && v.Driver == p;
+                smoke.Write($"[SMOKE] take {v.DisplayName} from {who}: prompt={(near == v)} driving={ok} oldDriverOnFoot={(old.Vehicle == null)} oldAlive={old.Alive}");
+                if (ok) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "take_" + tries + ".png"));
+                yield return new WaitForSeconds(1.5f);
+            }
         }
     }
 }

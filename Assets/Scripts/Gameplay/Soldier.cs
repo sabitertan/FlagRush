@@ -366,7 +366,7 @@ namespace FlagRush
             float bestD = EnterRange;
             foreach (var v in gm.Vehicles)
             {
-                if (!v.CanEnter(this)) continue;
+                if (!v.CanEnter(this) && !v.CanTakeOver(this)) continue;
                 Vector3 d = v.transform.position - Pos; d.y = 0f;
                 float dist = d.magnitude - v.Radius * 0.6f;
                 if (dist < bestD) { bestD = dist; best = v; }
@@ -378,6 +378,16 @@ namespace FlagRush
         {
             var v = NearestEnterable();
             if (v == null) return false;
+            if (v.Driver != null)
+            {
+                // Taking over from a bot: it gets out (an enemy is thrown out and dazed for a moment).
+                var old = v.Driver;
+                bool enemy = old.team != team;
+                old.ExitVehicle(true);
+                if (enemy) old.Push((old.Pos - v.transform.position).normalized * 6f + Vector3.up * 3f);
+                var gm = GameManager.I;
+                if (gm != null) gm.ShowBanner(enemy ? "Hijacked the " + v.DisplayName + "!" : old.label + " handed you the " + v.DisplayName, team.Light(), 2f);
+            }
             Vehicle = v;
             v.SetDriver(this);
             cc.enabled = false;

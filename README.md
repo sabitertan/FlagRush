@@ -17,7 +17,7 @@ All art, sound and maps are generated from code, so there are no imported assets
 
 ## Automated smoke test
 ```
-Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeClimb] -screen-fullscreen 0
+Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeClimb] [-smokeTake] -screen-fullscreen 0
 ```
 This plays a match at 3× speed with a bot in the player slot, so the first-person view and HUD are exercised. With `-smokeSpectate` it runs bots only. It saves screenshots and `smoke_log.txt`, then quits. Exit code 0 means no errors or exceptions were logged.
 
@@ -36,6 +36,7 @@ This plays a match at 3× speed with a bot in the player slot, so the first-pers
   | Kasbah | desert souk maze: covered alleys, terraces and long dead-ends | Desert noon |
   | Citadel | a raised central citadel with four flights of stairs, ringed by streets | Golden hour |
   | Boulevard | a broad tree-lined avenue with side alleys; the most vehicle-friendly map | Overcast |
+- **Taking vehicles from bots**: press E next to a vehicle a bot is driving. A teammate gets out and hands it over. An enemy can be thrown out of a rover going under 6 m/s; tanks are closed, so you have to destroy an enemy tank.
 - **Houses and rooftops**: every map has houses you can enter and shoot from through chest-high windows. Their flat roofs, and some low buildings, can be walked on and have a waist-high parapet to shoot over. To reach a roof, walk into a ladder (W) to climb it, either against an outside wall or up through a roof hatch inside a house. S climbs down, and Space jumps off. You can drop back down off the edge or through the hatch. Bots fight through the houses but don't climb.
 - **Map size** (menu): Compact, Large (the default) or Huge, which scales every tile to 3, 4.5 or 6 m.
 

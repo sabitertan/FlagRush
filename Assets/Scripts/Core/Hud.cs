@@ -323,7 +323,9 @@ namespace FlagRush
             if (p.Vehicle != null) { DrawVehicleHud(p, p.Vehicle); return; }
             var near = p.NearestEnterable();
             if (near != null)
-                Text(new Rect(0, VH / 2 + 70, vw, 26), "E   Enter " + near.DisplayName, sMid, new Color(1f, 0.95f, 0.6f));
+                Text(new Rect(0, VH / 2 + 70, vw, 26), near.Driver == null ? "E   Enter " + near.DisplayName
+                    : near.Driver.team == p.team ? "E   Take the " + near.DisplayName + " from " + near.Driver.label
+                    : "E   Hijack the " + near.DisplayName, sMid, new Color(1f, 0.95f, 0.6f));
             else if (p.NearLadder && !p.Climbing && p.Pos.y < Arena.RoofY - 0.5f)
                 Text(new Rect(0, VH / 2 + 70, vw, 26), "W   Climb ladder", sMid, new Color(1f, 0.95f, 0.6f));
             else if (p.Climbing)
