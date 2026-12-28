@@ -20,6 +20,16 @@ namespace FlagRush
     /// </summary>
     public static class TexGen
     {
+
+        /// <summary>Parallel on desktop; a plain loop in the browser (WebGL has no threads).</summary>
+        static void ParFor(int from, int to, System.Action<int> body)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            for (int i = from; i < to; i++) body(i);
+#else
+            Parallel.For(from, to, body);
+#endif
+        }
         static readonly Dictionary<Surf, SurfTex> cache = new Dictionary<Surf, SurfTex>();
 
         struct Px { public float r, g, b, h, metal, smooth; }
@@ -50,7 +60,7 @@ namespace FlagRush
         {
             int n = sp.size;
             var px = new Px[n * n];
-            Parallel.For(0, n, y =>
+            ParFor(0, n, y =>
             {
                 float v = (y + 0.5f) / n;
                 for (int x = 0; x < n; x++) px[y * n + x] = sp.fn((x + 0.5f) / n, v);
@@ -64,7 +74,7 @@ namespace FlagRush
             var nrm = new Color32[n * n];
             var msk = new Color32[n * n];
             float k = sp.bump * n / 1024f;
-            Parallel.For(0, n, y =>
+            ParFor(0, n, y =>
             {
                 int yu = (y + 1) % n, yd = (y - 1 + n) % n;
                 for (int x = 0; x < n; x++)
@@ -107,7 +117,7 @@ namespace FlagRush
             var tmp = new float[src.Length];
             var dst = new float[src.Length];
             float inv = 1f / (2 * r + 1);
-            Parallel.For(0, n, y =>
+            ParFor(0, n, y =>
             {
                 float s = 0f;
                 for (int i = -r; i <= r; i++) s += src[y * n + ((i + n) % n)];
@@ -117,7 +127,7 @@ namespace FlagRush
                     s += src[y * n + ((x + r + 1) % n)] - src[y * n + ((x - r + n) % n)];
                 }
             });
-            Parallel.For(0, n, x =>
+            ParFor(0, n, x =>
             {
                 float s = 0f;
                 for (int i = -r; i <= r; i++) s += tmp[((i + n) % n) * n + x];
