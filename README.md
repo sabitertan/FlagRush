@@ -17,7 +17,7 @@ All art, sound and maps are generated from code, so there are no imported assets
 
 ## Automated smoke test
 ```
-Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] -screen-fullscreen 0
+Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeClimb] -screen-fullscreen 0
 ```
 This plays a match at 3× speed with a bot in the player slot, so the first-person view and HUD are exercised. With `-smokeSpectate` it runs bots only. It saves screenshots and `smoke_log.txt`, then quits. Exit code 0 means no errors or exceptions were logged.
 
@@ -36,6 +36,7 @@ This plays a match at 3× speed with a bot in the player slot, so the first-pers
   | Kasbah | desert souk maze: covered alleys, terraces and long dead-ends | Desert noon |
   | Citadel | a raised central citadel with four flights of stairs, ringed by streets | Golden hour |
   | Boulevard | a broad tree-lined avenue with side alleys; the most vehicle-friendly map | Overcast |
+- **Houses and rooftops**: every map has houses you can enter and shoot from through chest-high windows. Their flat roofs, and some low buildings, can be walked on and have a waist-high parapet to shoot over. To reach a roof, walk into a ladder (W) to climb it, either against an outside wall or up through a roof hatch inside a house. S climbs down, and Space jumps off. You can drop back down off the edge or through the hatch. Bots fight through the houses but don't climb.
 - **Map size** (menu): Compact, Large (the default) or Huge, which scales every tile to 3, 4.5 or 6 m.
 
 ## Graphics
@@ -85,7 +86,7 @@ WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · 
 | Vehicle speed, HP, handling, turret, respawn | `Assets/Scripts/Gameplay/Vehicle.cs` |
 | Rockets and tank shells (projectiles and splash) | `Assets/Scripts/Gameplay/Shell.cs`, `Combat.Explode` in `Weapons.cs` |
 
-Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad. Bots path across height levels using only the stairs; vehicles stay on the streets.
+Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad, `H` house interior with window openings, `D` house interior with doorways, `h` house interior with a ladder up through a roof hatch, `n` low building with a walkable roof, `L` ladder up to the roof next to it. Bots path across height levels using only the stairs, and through houses using only doorways. Vehicles stay on the streets.
 
 ## Web build (GitHub Pages)
 

@@ -23,11 +23,12 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false;
+            bool spectate = false, climb = false;
             int map = -1;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "-smokeSpectate") spectate = true;
+                if (args[i] == "-smokeClimb") climb = true;
                 if (i + 1 >= args.Length) continue;
                 if (args[i] == "-smokeOut") outDir = args[i + 1];
                 if (args[i] == "-smokeMap") int.TryParse(args[i + 1], out map);
@@ -48,6 +49,7 @@ namespace FlagRush
             gm.StartMatch();
             PlayerPrefs.SetInt("FR3_Map", savedMap);   // don't leave the test's map choice in the player's settings
             start = Time.realtimeSinceStartup;
+            if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
             Write("[SMOKE] started mode=" + gm.mode + " out=" + Path.GetFullPath(outDir) + " duration=" + duration);
         }
 
@@ -58,7 +60,7 @@ namespace FlagRush
             if (firstError.Length == 0) firstError = msg + "\n" + stack;
         }
 
-        void Write(string line)
+        public void Write(string line)
         {
             Debug.Log(line);
             try { File.AppendAllText(Path.Combine(outDir, "smoke_log.txt"), line + "\n"); } catch { }
@@ -118,6 +120,76 @@ namespace FlagRush
             foreach (var v in gm.Vehicles)
                 sb.Append($"[{v.homeTeam.ToString()[0]}{v.type.ToString()[0]} hp{v.Hp:0} {(v.Driver != null ? v.Driver.name : "-")} {v.ForwardSpeed:0.0}]");
             return sb.ToString();
+        }
+    }
+
+    /// <summary>
+    /// -smokeClimb: takes over the player, walks into the first wall ladder and the first hatch ladder,
+    /// logs how high it got and saves screenshots on the ladder and on the roof.
+    /// </summary>
+    public class ClimbProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+        public string outDir;
+        Soldier p;
+        Vector3 drive;
+        bool driving;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.Player == null) yield return null;
+            p = gm.Player;
+            var bb = p.GetComponent<BotBrain>();
+            if (bb != null) bb.enabled = false;
+            p.SetInput(new SoldierInput { switchTo = -1 });
+            while (gm.State != GState.Playing) yield return null;
+            yield return new WaitForSeconds(0.3f);
+            smoke.Write("[SMOKE] probe player vehicle=" + (p.Vehicle != null) + " pos=" + p.Pos);
+            smoke.Write("[SMOKE] ladders=" + gm.Arena.Ladders.Count);
+            foreach (bool hatch in new[] { false, true })
+            {
+                int idx = gm.Arena.Ladders.FindIndex(l => l.hatch == hatch);
+                if (idx < 0) { smoke.Write("[SMOKE] climb hatch=" + hatch + " none on this map"); continue; }
+                var lad = gm.Arena.Ladders[idx];
+                Vector3 inward = hatch ? Vector3.left : lad.inward;
+                Vector3 from = hatch ? lad.bottom + Vector3.right * 1.1f : lad.bottom - lad.inward * 1.4f;
+                var cc = p.GetComponent<CharacterController>();
+                cc.enabled = false;
+                p.transform.position = from + Vector3.up * 0.05f;
+                cc.enabled = true;
+                p.Yaw = Quaternion.LookRotation(inward).eulerAngles.y;
+                p.Pitch = 0f;
+                drive = inward;
+                driving = true;
+                float t0 = Time.time, maxY = 0f;
+                bool shot = false, climbed = false;
+                while (Time.time - t0 < 5f && p.Alive)
+                {
+                    maxY = Mathf.Max(maxY, p.Pos.y);
+                    climbed |= p.Climbing;
+                    if (!shot && p.Climbing && p.Pos.y > 1.6f)
+                    {
+                        shot = true;
+                        p.Pitch = -25f;
+                        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "climb_" + (hatch ? "hatch" : "wall") + "_0.png"));
+                    }
+                    yield return null;
+                }
+                driving = false;
+                p.SetInput(new SoldierInput { switchTo = -1 });
+                smoke.Write($"[SMOKE] climb hatch={hatch} climbed={climbed} maxY={maxY:0.00} endY={p.Pos.y:0.00} roofY={Arena.RoofY} alive={p.Alive} grounded={p.Grounded}");
+                p.Yaw += 180f;
+                p.Pitch = 8f;
+                yield return new WaitForSeconds(0.4f);
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "climb_" + (hatch ? "hatch" : "wall") + "_1.png"));
+                yield return new WaitForSeconds(0.4f);
+            }
+        }
+
+        void Update()
+        {
+            if (driving && p != null) p.SetInput(new SoldierInput { move = drive, switchTo = -1 });
         }
     }
 }

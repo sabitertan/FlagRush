@@ -324,6 +324,10 @@ namespace FlagRush
             var near = p.NearestEnterable();
             if (near != null)
                 Text(new Rect(0, VH / 2 + 70, vw, 26), "E   Enter " + near.DisplayName, sMid, new Color(1f, 0.95f, 0.6f));
+            else if (p.NearLadder && !p.Climbing && p.Pos.y < Arena.RoofY - 0.5f)
+                Text(new Rect(0, VH / 2 + 70, vw, 26), "W   Climb ladder", sMid, new Color(1f, 0.95f, 0.6f));
+            else if (p.Climbing)
+                Text(new Rect(0, VH / 2 + 70, vw, 26), "W up   S down   Space jump off", sSmall, new Color(1f, 0.95f, 0.6f, 0.8f));
 
             // Crosshair (gap follows real spread).
             var w = p.Current;

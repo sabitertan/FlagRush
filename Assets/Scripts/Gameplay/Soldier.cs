@@ -68,6 +68,11 @@ namespace FlagRush
         public int CurrentIndex { get; private set; }
         public Weapon Current => Weapons[CurrentIndex];
         public bool Grounded { get; private set; }
+        /// <summary>On a ladder right now.</summary>
+        public bool Climbing { get; private set; }
+        /// <summary>Standing at the foot of (or on) a ladder.</summary>
+        public bool NearLadder { get; private set; }
+        public float climbSpeed = 3.2f;
         public bool Aiming { get; private set; }
         public bool Sprinting { get; private set; }
         public bool Dashing => dashT > 0f;
@@ -434,6 +439,7 @@ namespace FlagRush
             coyote = Grounded ? coyoteTime : coyote - dt;
             jumpBuf = input.jump ? jumpBufferTime : jumpBuf - dt;
             dashCd -= dt;
+            if (Climb(dt)) return;
 
             var w = Current;
             Aiming = input.aim && !w.Reloading && !Switching && !Dashing;
@@ -482,6 +488,50 @@ namespace FlagRush
             // Keep horizontal velocity honest when blocked by walls (prevents "sticky" acceleration).
             Vector3 actual = cc.velocity;
             if (dashT <= 0f) { vel.x = actual.x; vel.z = actual.z; }
+        }
+
+        /// <summary>
+        /// Ladders: walk into one (W) to climb, S to go down, Space to jump off. At the top you are pushed onto the roof
+        /// (or off the hatch). Only players climb; bots keep to the ground so they never get stranded on a roof.
+        /// </summary>
+        bool Climb(float dt)
+        {
+            var gm = GameManager.I;
+            NearLadder = false;
+            if (!isHuman || gm == null || gm.Arena == null || !gm.Arena.LadderAt(transform.position, out var lad)) { Climbing = false; return false; }
+            NearLadder = true;
+            Vector3 pos = transform.position;
+            Vector3 fwd = transform.forward; fwd.y = 0f; fwd.Normalize();
+            Vector3 inward = lad.inward;
+            if (lad.hatch)
+            {
+                // Free-standing ladder: start by walking at it; once on, W/S are up/down relative to where you face.
+                Vector3 to = lad.bottom - pos; to.y = 0f;
+                inward = Climbing || to.sqrMagnitude < 0.04f || Vector3.Dot(to.normalized, fwd) > 0.3f ? fwd : to.normalized;
+            }
+            float into = Vector3.Dot(input.move, inward);
+            bool onTop = pos.y > lad.top - 0.3f;
+            if (!Climbing)
+            {
+                if (into < 0.3f || (onTop && Grounded)) return false;
+                Climbing = true;
+            }
+            if (input.jump)
+            {
+                Climbing = false;
+                vel = -inward * 3f + Vector3.up * 4f;
+                return false;
+            }
+            float vy = into > 0.1f ? climbSpeed : into < -0.1f ? -climbSpeed : 0f;
+            if (vy < 0f && Grounded) { Climbing = false; return false; }
+            // Hold the body on the ladder line, then step off at the top.
+            Vector3 hold = (lad.hatch ? lad.bottom : lad.bottom - lad.inward * 0.45f) - pos; hold.y = 0f;
+            Vector3 v = Vector3.up * vy + hold * 6f;
+            if (vy > 0f && pos.y >= lad.top - 0.05f) v = (lad.hatch ? fwd : lad.inward) * 3.5f + Vector3.up * 1.2f;
+            vel = v;
+            Grounded = false; Sprinting = false; Aiming = false;
+            cc.Move(vel * dt);
+            return true;
         }
 
         // ------------------------------------------------------------ weapons
