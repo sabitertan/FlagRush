@@ -1,5 +1,7 @@
 # Flag Rush
 
+**Play in the browser:** https://sabitertan.github.io/FlagRush/ (desktop, keyboard and mouse)
+
 An original low-poly 3D first-person Red vs Blue capture-the-flag shooter for Unity 6 (tested with 6000.7.1f1, Built-in Render Pipeline).
 All art, sound and maps are generated from code, so there are no imported assets.
 
@@ -84,3 +86,7 @@ WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · 
 | Rockets and tank shells (projectiles and splash) | `Assets/Scripts/Gameplay/Shell.cs`, `Combat.Explode` in `Weapons.cs` |
 
 Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad. Bots path across height levels using only the stairs; vehicles stay on the streets.
+
+## Web build (GitHub Pages)
+
+`FlagRush.EditorTools.ProjectSetup.BuildWebGL` builds to `Builds/WebGL` with the full-window page in `Assets/WebGLTemplates/FlagRush`. The build uses gzip with a decompression fallback, because GitHub Pages can't send `Content-Encoding` headers. To deploy, copy the contents of `Builds/WebGL` to the `gh-pages` branch.
