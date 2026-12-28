@@ -31,6 +31,7 @@ namespace FlagRush
         public bool AllowsFlagCarrier => type == VehicleType.Rover;
         public Vector3 Center => transform.position + Vector3.up * (type == VehicleType.Tank ? 1.2f : 0.9f);
         public float Radius => halfL;
+        public float Width => halfW * 2f;
         public float ForwardSpeed => Vector3.Dot(rb.linearVelocity, transform.forward);
         public Vector3 Velocity => rb != null ? rb.linearVelocity : Vector3.zero;
         public float Heat01 => heat;
@@ -48,6 +49,10 @@ namespace FlagRush
         Vector3 seatLocal, padPos;
         Quaternion padRot;
         float halfW, halfL;
+        // Ground following: the body rides the floor height (stairs, terraces) and the hull pitches to the slope.
+        float vy, visPitch, visDrop, groundPitch, groundDrop;
+        const float MaxClimbStep = 0.45f;   // higher than this in one physics step = a wall, not a slope
+        const float Gravity = 24f;
         SoldierInput input = SoldierInput.None;
         float nextFire, heat, respawnT, flashOff;
         bool overheated;
@@ -78,7 +83,7 @@ namespace FlagRush
         {
             rb = GetComponent<Rigidbody>();
             rb.useGravity = false;
-            rb.constraints = RigidbodyConstraints.FreezePositionY | RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+            rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
             rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             rb.linearDamping = 0f;
@@ -258,9 +263,39 @@ namespace FlagRush
             float dir = pivotTurn ? (vF < -0.3f ? -1f : 1f) : Mathf.Sign(vF);
             float yawRate = steer * turnRate * speedFactor * dir;
             rb.angularVelocity = new Vector3(0f, yawRate * Mathf.Deg2Rad, 0f);
-            rb.linearVelocity = fwd * vF + lat;
+            rb.linearVelocity = fwd * vF + lat + Vector3.up * GroundFollow(dt);
 
             if (live) RamCheck(Mathf.Abs(vF));
+        }
+
+        /// <summary>Vertical speed that keeps the hull on the floor: climbs stairs smoothly, falls off ledges,
+        /// and ignores floor that is too high to be a slope (a terrace wall stays a wall).</summary>
+        float GroundFollow(float dt)
+        {
+            var arena = GameManager.I != null ? GameManager.I.Arena : null;
+            float y = rb.position.y;
+            if (arena == null) { vy = 0f; return 0f; }
+            Vector3 p = rb.position, f = transform.forward, r = transform.right;
+            float hf = float.MinValue, hb = float.MinValue, best = float.MinValue;
+            for (int i = 0; i < 6; i++)
+            {
+                float sz = i < 2 ? halfL : i < 4 ? -halfL : 0f;
+                float sx = i < 4 ? ((i & 1) == 0 ? -halfW : halfW) : (i == 4 ? -halfW : halfW);
+                float h = arena.FloorAt(p + f * sz + r * sx);
+                if (h > y + MaxClimbStep) continue;
+                best = Mathf.Max(best, h);
+                if (sz > 0f) hf = Mathf.Max(hf, h); else if (sz < 0f) hb = Mathf.Max(hb, h);
+            }
+            if (best == float.MinValue) best = Mathf.Min(y, arena.FloorAt(p));
+            if (hf == float.MinValue) hf = best;
+            if (hb == float.MinValue) hb = best;
+            groundPitch = -Mathf.Atan2(hf - hb, halfL * 2f) * Mathf.Rad2Deg;
+            groundDrop = (hf + hb) * 0.5f - best;
+            if (best >= y - 0.02f)
+                vy = Mathf.Min((best - y) / dt, 14f);        // climb (or rest on the floor)
+            else
+                vy = Mathf.Max(vy - Gravity * dt, (best - y) / dt);  // fall, land on the floor
+            return vy;
         }
 
         void RamCheck(float speed)
@@ -290,6 +325,14 @@ namespace FlagRush
         {
             var gm = GameManager.I;
             float dt = Time.deltaTime;
+            if (Alive && visual != null)
+            {
+                float k = 1f - Mathf.Exp(-12f * dt);
+                visPitch = Mathf.Lerp(visPitch, groundPitch, k);
+                visDrop = Mathf.Lerp(visDrop, groundDrop, k);
+                visual.localRotation = Quaternion.Euler(visPitch, 0f, 0f);
+                visual.localPosition = new Vector3(0f, visDrop, 0f);
+            }
 
             if (!Alive)
             {
@@ -449,6 +492,8 @@ namespace FlagRush
             rb.rotation = padRot;
             rb.linearVelocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;
+            vy = 0f; groundPitch = groundDrop = visPitch = visDrop = 0f;
+            visual.localPosition = Vector3.zero; visual.localRotation = Quaternion.identity;
             Hp = maxHp;
             heat = 0f;
             overheated = false;

@@ -433,7 +433,7 @@ namespace FlagRush
 
         void Repath(GameManager gm)
         {
-            path = gm.Arena.FindPath(s.Pos, goal, s.Vehicle != null);
+            path = gm.Arena.FindPath(s.Pos, goal, s.Vehicle != null ? s.Vehicle.Width : 0f);
             idx = 0;
             repathT = 1.2f;
         }

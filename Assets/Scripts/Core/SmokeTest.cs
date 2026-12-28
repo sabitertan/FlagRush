@@ -23,16 +23,18 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false, climb = false, take = false;
-            int map = -1;
+            bool spectate = false, climb = false, take = false, stairs = false;
+            int map = -1, size = -1;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "-smokeSpectate") spectate = true;
                 if (args[i] == "-smokeClimb") climb = true;
                 if (args[i] == "-smokeTake") take = true;
+                if (args[i] == "-smokeStairs") stairs = true;
                 if (i + 1 >= args.Length) continue;
                 if (args[i] == "-smokeOut") outDir = args[i + 1];
                 if (args[i] == "-smokeMap") int.TryParse(args[i + 1], out map);
+                if (args[i] == "-smokeSize") int.TryParse(args[i + 1], out size);
                 if (args[i] == "-smokeSeconds") float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out duration);
             }
             Directory.CreateDirectory(outDir);
@@ -45,13 +47,16 @@ namespace FlagRush
             gm.roundsToWin = 2;
             gm.roundTime = 90f;
             gm.difficulty = Difficulty.Hard;
-            int savedMap = gm.mapChoice;
+            int savedMap = gm.mapChoice, savedSize = gm.mapSize;
             gm.mapChoice = map;
+            if (size >= 0) gm.mapSize = size;
             gm.StartMatch();
-            PlayerPrefs.SetInt("FR3_Map", savedMap);   // don't leave the test's map choice in the player's settings
+            PlayerPrefs.SetInt("FR3_Map", savedMap);
+            PlayerPrefs.SetInt("FR3_MapSize", savedSize);   // don't leave the test's map choice in the player's settings
             start = Time.realtimeSinceStartup;
             if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
             if (take) { var tp = gameObject.AddComponent<TakeProbe>(); tp.smoke = this; tp.outDir = outDir; }
+            if (stairs) { var sp = gameObject.AddComponent<StairProbe>(); sp.smoke = this; sp.outDir = outDir; }
             Write("[SMOKE] started mode=" + gm.mode + " out=" + Path.GetFullPath(outDir) + " duration=" + duration);
         }
 
@@ -248,6 +253,76 @@ namespace FlagRush
                 if (ok) ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "take_" + tries + ".png"));
                 yield return new WaitForSeconds(1.5f);
             }
+        }
+    }
+    /// <summary>-smokeStairs: puts the player in a vehicle at the foot of each flight of stairs and drives up it.</summary>
+    public class StairProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+        public string outDir;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.Player == null || gm.State != GState.Playing) yield return null;
+            var p = gm.Player;
+            var bb = p.GetComponent<BotBrain>();
+            if (bb != null) bb.enabled = false;
+            p.SetInput(SoldierInput.None);
+            var feet = gm.Arena.StairFeet();
+            smoke.Write($"[SMOKE] stairs: {feet.Count} flights, tile {Arena.T}");
+            int n = 0;
+            foreach (var type in new[] { VehicleType.Rover, VehicleType.Tank })
+            for (int k = 0; k < feet.Count && k < 3; k++)
+            {
+                var (foot, dir) = feet[k];
+                if (p.Vehicle != null) { p.SetInput(new SoldierInput { use = true, switchTo = -1 }); yield return null; p.SetInput(SoldierInput.None); yield return new WaitForSeconds(0.3f); }
+                if (!p.Alive) { yield return new WaitForSeconds(4f); if (!p.Alive) continue; }
+                Vehicle v = null;
+                foreach (var c in gm.Vehicles) if (c.Alive && c.type == type) { v = c; break; }
+                if (v == null) continue;
+                if (v.Driver != null) v.Driver.ExitVehicle(true);
+                bool narrow = v.Width > Arena.T - 0.3f;
+                var rb = v.GetComponent<Rigidbody>();
+                Vector3 start = foot - dir * (Arena.T * 0.5f) + Vector3.up * 0.05f;
+                rb.position = start; rb.rotation = Quaternion.LookRotation(dir);
+                v.transform.SetPositionAndRotation(start, Quaternion.LookRotation(dir));
+                rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                yield return new WaitForFixedUpdate();
+                var cc = p.GetComponent<CharacterController>();
+                cc.enabled = false;
+                p.transform.position = start - v.transform.right * (v.Radius * 0.6f + 1.2f) + Vector3.up * 0.3f;
+                cc.enabled = true;
+                yield return null;
+                p.SetInput(new SoldierInput { use = true, switchTo = -1 });
+                yield return null;
+                p.SetInput(SoldierInput.None);
+                yield return new WaitForSeconds(0.2f);
+                if (p.Vehicle != v) { smoke.Write($"[SMOKE] stairs {type} #{k}: could not enter"); continue; }
+                float maxY = 0f, t0 = Time.time, topT = -1f;
+                bool shot = false;
+                while (Time.time - t0 < 3.2f && p.Vehicle == v)
+                {
+                    Vector3 lf = v.transform.InverseTransformDirection(dir);
+                    float steer = Mathf.Clamp(Mathf.Atan2(lf.x, lf.z) * 3f, -1f, 1f);
+                    if (v.transform.position.y > Arena.LevelH - 0.1f && topT < 0f) topT = Time.time;
+                    float throttle = Time.time - t0 < 2.6f && (topT < 0f || Time.time - topT < 0.25f) ? 0.55f : 0f;
+                    p.SetInput(new SoldierInput { drive = new Vector2(steer, throttle), switchTo = -1 });
+                    maxY = Mathf.Max(maxY, v.transform.position.y);
+                    if (!shot && v.transform.position.y > 0.8f && v.transform.position.y < 1.4f && n < 3)
+                    {
+                        shot = true; n++;
+                        ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "stairs_" + n + ".png"));
+                    }
+                    yield return null;
+                }
+                Vector3 e = v.transform.position;
+                float floor = gm.Arena.FloorAt(e);
+                smoke.Write($"[SMOKE] stairs {type} #{k}{(narrow ? " (narrow)" : "")}: maxY={maxY:F2} endY={e.y:F2} floorThere={floor:F2} climbed={(e.y > Arena.LevelH - 0.15f)} moved={(e - start).magnitude:F1}");
+                p.SetInput(SoldierInput.None);
+                yield return new WaitForSeconds(0.3f);
+            }
+            smoke.Write("[SMOKE] stairs probe done");
         }
     }
 }

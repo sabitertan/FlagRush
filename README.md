@@ -17,7 +17,7 @@ All art, sound and maps are generated from code, so there are no imported assets
 
 ## Automated smoke test
 ```
-Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeClimb] [-smokeTake] -screen-fullscreen 0
+Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeSize 0-2] [-smokeClimb] [-smokeTake] [-smokeStairs] -screen-fullscreen 0
 ```
 This plays a match at 3× speed with a bot in the player slot, so the first-person view and HUD are exercised. With `-smokeSpectate` it runs bots only. It saves screenshots and `smoke_log.txt`, then quits. Exit code 0 means no errors or exceptions were logged.
 
@@ -58,6 +58,8 @@ Soldiers have jointed bodies: hips, spine, head, thighs, shins, upper arms and f
 ## Vehicles
 Each team has two vehicles on pads near its base. Walk up and press **E** to get in, and **E** again to get out. A destroyed vehicle respawns on its pad after 30 s.
 
+Vehicles can drive up and down the stairs onto terraces, and the hull tilts with the slope. Driving off a terrace edge drops you to the street, but a terrace wall can't be driven up. On the smallest map size the stairs are 3 m wide, which is too narrow for a tank (3.2 m), so only the rover fits.
+
 | | Rover | Tank |
 |---|---|---|
 | Speed | fast (~60 km/h) | slow, turns on the spot |
@@ -87,7 +89,7 @@ WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · 
 | Vehicle speed, HP, handling, turret, respawn | `Assets/Scripts/Gameplay/Vehicle.cs` |
 | Rockets and tank shells (projectiles and splash) | `Assets/Scripts/Gameplay/Shell.cs`, `Combat.Explode` in `Weapons.cs` |
 
-Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad, `H` house interior with window openings, `D` house interior with doorways, `h` house interior with a ladder up through a roof hatch, `n` low building with a walkable roof, `L` ladder up to the roof next to it. Bots path across height levels using only the stairs, and through houses using only doorways. Vehicles stay on the streets.
+Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad, `H` house interior with window openings, `D` house interior with doorways, `h` house interior with a ladder up through a roof hatch, `n` low building with a walkable roof, `L` ladder up to the roof next to it. Bots path across height levels using only the stairs, and through houses using only doorways. Vehicles drive up stairs onto terraces too, but a bot only takes a vehicle up stairs that are wide enough for it.
 
 ## Web build (GitHub Pages)
 

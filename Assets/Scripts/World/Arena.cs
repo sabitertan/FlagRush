@@ -394,6 +394,23 @@ namespace FlagRush
             return LevelH * Mathf.Clamp01(s);
         }
 
+        /// <summary>Street tiles at the foot of a flight of stairs that leads up onto a terrace, with the uphill direction.</summary>
+        public List<(Vector3 foot, Vector3 dir)> StairFeet()
+        {
+            var list = new List<(Vector3, Vector3)>();
+            for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                if (ramp[x, y] < 0) continue;
+                var g = RampDir(ramp[x, y]);
+                int lx = x - g.x, ly = y - g.y, ux = x + g.x, uy = y + g.y;
+                if (!In(lx, ly) || !In(ux, uy) || IsBlocked(lx, ly) || IsBlocked(ux, uy)) continue;
+                if (ramp[lx, ly] >= 0 || lvl[lx, ly] != 0 || lvl[ux, uy] != 1) continue;
+                list.Add((TileXZ(lx, ly), GridToWorldDir(g)));
+            }
+            return list;
+        }
+
         public bool IsBlockedAt(Vector3 p)
         {
             var t = WorldToTile(p);
@@ -510,7 +527,8 @@ namespace FlagRush
         };
 
         /// <summary>Grid path. Vehicles stay on the streets: no stairs, no terraces.</summary>
-        public List<Vector3> FindPath(Vector3 fromW, Vector3 toW, bool vehicle = false)
+        /// <param name="vehicleWidth">0 for people; a vehicle's width keeps it off stairs too narrow for it.</param>
+        public List<Vector3> FindPath(Vector3 fromW, Vector3 toW, float vehicleWidth = 0f)
         {
             var result = new List<Vector3>();
             toW.y = 0f;
@@ -546,7 +564,7 @@ namespace FlagRush
                 {
                     int nx = cx + d.x, ny = cy + d.y;
                     if (IsBlocked(nx, ny)) continue;
-                    if (vehicle && (ramp[nx, ny] >= 0 || lvl[nx, ny] != 0)) continue;
+                    if (vehicleWidth > 0f && ramp[nx, ny] >= 0 && vehicleWidth > T - 0.3f) continue;
                     bool diag = d.x != 0 && d.y != 0;
                     if (diag ? !CanDiag(cx, cy, nx, ny) : !CanStep(cx, cy, nx, ny)) continue;
                     int ni = nx + ny * W;
