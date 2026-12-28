@@ -117,6 +117,9 @@ namespace FlagRush.EditorTools
             PlayerSettings.WebGL.dataCaching = true;
             PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
             PlayerSettings.WebGL.memorySize = 512;
+            PlayerSettings.WebGL.template = "PROJECT:FlagRush";
+            // Primitives get colliders added at runtime; keep engine classes the code only reaches dynamically.
+            PlayerSettings.stripEngineCode = false;
             PlayerSettings.defaultWebScreenWidth = 1280;
             PlayerSettings.defaultWebScreenHeight = 720;
             PlayerSettings.runInBackground = true;
