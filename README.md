@@ -1,0 +1,86 @@
+# Flag Rush
+
+An original low-poly 3D first-person Red vs Blue capture-the-flag shooter for Unity 6 (tested with 6000.7.1f1, Built-in Render Pipeline).
+All art, sound and maps are generated from code, so there are no imported assets.
+
+## Open, play, build
+- **Play in the editor:** open this folder in Unity and press **Play** in any scene. `Assets/Scenes/Main.unity` is the real scene.
+- **Menu items:**
+  - **Flag Rush > Create Main Scene** recreates the scene, the base materials in `Assets/Resources` and the fog settings.
+  - **Flag Rush > Build Windows Player** builds to `Builds/Windows/FlagRush.exe`.
+- **From the CLI:**
+  ```
+  Unity.exe -batchmode -nographics -quit -projectPath . -executeMethod FlagRush.EditorTools.ProjectSetup.BuildWindows -logFile Logs/build.log
+  ```
+
+## Automated smoke test
+```
+Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] -screen-fullscreen 0
+```
+This plays a match at 3× speed with a bot in the player slot, so the first-person view and HUD are exercised. With `-smokeSpectate` it runs bots only. It saves screenshots and `smoke_log.txt`, then quits. Exit code 0 means no errors or exceptions were logged.
+
+## Rules
+- Touch the enemy flag to grab it. Bring it to your base while **your** flag is home to score.
+- If the carrier dies, the flag drops. A defender who touches it returns it instantly; otherwise it returns by itself after 12 s.
+- A round ends at 3 captures, or at the timer (most captures wins). A tie goes to overtime, where the next capture wins; if overtime runs out, the team with more eliminations wins.
+- The match is first to N rounds. Maps rotate each round, and enemy bots get sharper each round.
+- **Maps** (menu "Map"): choose **Rotation** (a new map each round) or one fixed map. There are 6 town maps. Each has streets between solid building blocks of 1 to 3 storeys, so the playable area has an irregular outline rather than a rectangle. They also have raised terraces with stairs, covered underpasses and arcades, low walls, trees, and laundry lines or shade sails over the alleys. Maps are fair: the right half is mirrored or rotated 180 degrees from the left.
+
+  | Map | Style | Light |
+  |---|---|---|
+  | Sandgate | desert town: a long road, a central gate, a south underpass, and a terrace overlooking the road | Desert midday |
+  | San Velo | Italian hill village: tight lanes, an upper town on terraces, and a fountain piazza | Late afternoon |
+  | Porto Lume | Italian harbour: arcades, a raised piazza, and a wide quay that suits vehicles | Morning |
+  | Kasbah | desert souk maze: covered alleys, terraces and long dead-ends | Desert noon |
+  | Citadel | a raised central citadel with four flights of stairs, ringed by streets | Golden hour |
+  | Boulevard | a broad tree-lined avenue with side alleys; the most vehicle-friendly map | Overcast |
+- **Map size** (menu): Compact, Large (the default) or Huge, which scales every tile to 3, 4.5 or 6 m.
+
+## Graphics
+Everything is still generated from code, with no imported assets:
+- **Procedural PBR textures** (`Core/TexGen.cs`). These are seamless, generated at startup on worker threads, and each has albedo, a normal map and a metallic/occlusion/smoothness map. Surfaces: lime plaster with chipped brick, cobblestone, wood planks, gunmetal with scratches, polymer, painted steel with rust, fabric, terracotta, limestone, dirt, foliage, rubber and skin.
+- **Real-scale UVs**: `Mats.TexBox` builds box meshes so textures keep their real size on any wall or part.
+- **Town**: plaster buildings with stone trim, windows, shutters (red or blue by side), doors, awnings and lamps, plus barrels, crate stacks and tarps. Outside the walls there is a skyline of houses with terracotta roofs, domes and cypress trees.
+- **Lighting**: linear color space, HDR, a procedural sky, a warm sun with 4-cascade soft shadows, a realtime reflection probe, ACES tone mapping with a vignette (`Core/PostFX.cs`, `Shaders/FRPost.shader`), and 4× MSAA.
+- **Guns**: detailed first-person models. The carbine has a red-dot sight, the DMR a scope with a reticle, and the rocket launcher an optic; all optics are see-through when aiming. The shotgun has wood furniture, and the sidearm has a slide with serrations. All are held by gloved hands with sleeves. Aiming lines up with each gun's own sight.
+
+## Ragdolls
+Soldiers have jointed bodies: hips, spine, head, thighs, shins, upper arms and forearms, plus the rifle. They have a procedural walk, run, jump and seated animation. When a soldier dies, the body becomes a physics ragdoll using Unity's built-in PhysX (`Rigidbody` + `CharacterJoint` with joint limits; no extra package needed):
+- The ragdoll keeps the soldier's velocity and gets the killing shot's impulse at the hit point. A headshot snaps the head back.
+- Explosions throw nearby bodies, and the rifle drops separately.
+- Bodies settle, sink into the ground after about 9 s, and at most 14 are kept at once.
+- Ragdolls live on their own layer, so they never block bullets or players (`Gameplay/Ragdoll.cs`).
+
+## Vehicles
+Each team has two vehicles on pads near its base. Walk up and press **E** to get in, and **E** again to get out. A destroyed vehicle respawns on its pad after 30 s.
+
+| | Rover | Tank |
+|---|---|---|
+| Speed | fast (~60 km/h) | slow, turns on the spot |
+| Armor | 260 HP. The driver is exposed and can be shot. | 750 HP. The driver is fully protected. |
+| Weapon | turret machine gun that overheats if fired too long | cannon shell with splash damage, 2.4 s reload |
+| Flag | can carry the flag | cannot carry the flag |
+
+- When a vehicle is wrecked, its driver is thrown out: a tank driver takes heavy damage, and a rover driver dies.
+- Ramming enemies at speed hurts them.
+- Infantry answer vehicles with the **Hammer RL** (slot 5), a rocket launcher with splash damage that hits vehicles hard. Small arms only scratch vehicles.
+- Bots use vehicles for long trips, shoot at them with rockets, and bail out of a vehicle that is about to blow.
+
+## Controls
+WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · **1-5 / wheel** weapons · **E** enter/exit vehicle (in a vehicle: WASD drive, mouse aims the turret, LMB fires) · **Shift** sprint · **Space** jump · **Q / Ctrl** dash · **Tab** scoreboard · **Esc** pause · **M** mute
+
+## Where to tune gameplay
+| What | File |
+|---|---|
+| Weapon damage, fire rate, spread, recoil, mags, ADS zoom | `Assets/Scripts/Gameplay/Weapons.cs` (`Arsenal`) |
+| Move speeds, accel, jump, coyote/buffer, dash, regen, respawn | `Assets/Scripts/Gameplay/Soldier.cs` (inspector headers) |
+| Bot goals, aim error, reaction, strafing, weapon choice | `Assets/Scripts/AI/BotBrain.cs` (`SetSkill`) |
+| Round length, captures to win, overtime, difficulty ramp | `Assets/Scripts/Core/GameManager.cs` |
+| Power-ups | `Assets/Scripts/Gameplay/PowerUp.cs`, `Soldier.ApplyPower` |
+| Maps (ASCII left half, mirrored or rotated, tile size set by Map size), per-map lighting and town style (`Themes`) | `Assets/Scripts/World/Arena.cs` |
+| HUD, menus, minimap | `Assets/Scripts/Core/Hud.cs` |
+| Gun models / viewmodel animation | `Assets/Scripts/Gameplay/Viewmodel.cs` |
+| Vehicle speed, HP, handling, turret, respawn | `Assets/Scripts/Gameplay/Vehicle.cs` |
+| Rockets and tank shells (projectiles and splash) | `Assets/Scripts/Gameplay/Shell.cs`, `Combat.Explode` in `Weapons.cs` |
+
+Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad. Bots path across height levels using only the stairs; vehicles stay on the streets.
