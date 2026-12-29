@@ -47,6 +47,7 @@ namespace FlagRush
             inp.reload = Input.GetKeyDown(KeyCode.R);
             inp.use = Input.GetKeyDown(KeyCode.E);
             inp.drive = new Vector2(local.x, local.z);
+            inp.lift = (Input.GetKey(KeyCode.Space) ? 1f : 0f) - (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C) ? 1f : 0f);
             if (Input.GetKeyDown(KeyCode.Alpha1)) inp.switchTo = 0;
             if (Input.GetKeyDown(KeyCode.Alpha2)) inp.switchTo = 1;
             if (Input.GetKeyDown(KeyCode.Alpha3)) inp.switchTo = 2;

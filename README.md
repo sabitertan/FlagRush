@@ -17,7 +17,7 @@ All art, sound and maps are generated from code, so there are no imported assets
 
 ## Automated smoke test
 ```
-Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeSize 0-2] [-smokeClimb] [-smokeTake] [-smokeStairs] [-smokeRooms|-smokeRoomsAll] -screen-fullscreen 0
+Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeSize 0-2] [-smokeClimb] [-smokeTake] [-smokeStairs] [-smokeRooms|-smokeRoomsAll] [-smokeHeli] -screen-fullscreen 0
 ```
 This plays a match at 3× speed with a bot in the player slot, so the first-person view and HUD are exercised. With `-smokeSpectate` it runs bots only. It saves screenshots and `smoke_log.txt`, then quits. Exit code 0 means no errors or exceptions were logged.
 
@@ -57,7 +57,7 @@ Soldiers have jointed bodies: hips, spine, head, thighs, shins, upper arms and f
 - Ragdolls live on their own layer, so they never block bullets or players (`Gameplay/Ragdoll.cs`).
 
 ## Vehicles
-Each team has two vehicles on pads near its base. Walk up and press **E** to get in, and **E** again to get out. A destroyed vehicle respawns on its pad after 30 s.
+Each team has two vehicles on pads near its base, plus a **helicopter** parked on a painted pad on a low roof near its base. Anyone can get into any free vehicle, the other team's included, and a flag carrier can ride in all of them. Walk up and press **E** to get in, and **E** again to get out. A destroyed vehicle respawns on its pad after 30 s.
 
 Vehicles can drive up and down the stairs onto terraces, and the hull tilts with the slope. Driving off a terrace edge drops you to the street, but a terrace wall can't be driven up. On the smallest map size the stairs are 3 m wide, which is too narrow for a tank (3.2 m), so only the rover fits.
 
@@ -71,10 +71,12 @@ Vehicles can drive up and down the stairs onto terraces, and the hull tilts with
 - When a vehicle is wrecked, its driver is thrown out: a tank driver takes heavy damage, and a rover driver dies.
 - Ramming enemies at speed hurts them.
 - Infantry answer vehicles with the **Hammer RL** (slot 5), a rocket launcher with splash damage that hits vehicles hard. Small arms only scratch vehicles.
+- **Helicopter**: climb the roof's ladder and press E. W/S fly forward/back, A/D turn, Space climbs, Ctrl or C descends, the mouse aims the chin gun and LMB fires. It's closed (like the tank), so you can't pull an enemy pilot out. The rotor needs a moment to spool up, and an empty helicopter settles to whatever is below it. You can land anywhere, roofs included, and get out. Getting out in the air drops you straight down. You can only capture a flag on the ground.
+- Bots climb the ladder to board a parked helicopter. They fly high over the roofs (the two teams at different heights) and land on the street near their goal. A bot left on a roof walks out through the ladder gap and drops down.
 - Bots use vehicles for long trips, shoot at them with rockets, and bail out of a vehicle that is about to blow.
 
 ## Controls
-WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · **1-5 / wheel** weapons · **E** enter/exit vehicle (in a vehicle: WASD drive, mouse aims the turret, LMB fires) · **Shift** sprint · **Space** jump · **Q / Ctrl** dash · **Tab** scoreboard · **Esc** pause · **M** mute
+WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · **1-5 / wheel** weapons · **E** enter/exit vehicle (in a vehicle: WASD drive, mouse aims the turret, LMB fires; in the helicopter Space climbs and Ctrl/C descends) · **Shift** sprint · **Space** jump · **Q / Ctrl** dash · **Tab** scoreboard · **Esc** pause · **M** mute
 
 ## Where to tune gameplay
 | What | File |

@@ -250,7 +250,7 @@ namespace FlagRush
             Vehicles.Clear();
             foreach (var vs in Arena.VehicleSpawns)
             {
-                var rot = Quaternion.Euler(0f, vs.team == Team.Red ? 90f : -90f, 0f);
+                var rot = Quaternion.Euler(0f, vs.type == VehicleType.Heli ? vs.yaw : vs.team == Team.Red ? 90f : -90f, 0f);
                 Vehicles.Add(Vehicle.Create(vs.type, vs.team, vs.pos, rot, ArenaRoot));
             }
             probeFrames = 2;   // render reflections once the old arena is really gone

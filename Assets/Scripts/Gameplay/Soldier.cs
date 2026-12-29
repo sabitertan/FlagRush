@@ -9,6 +9,7 @@ namespace FlagRush
         public Vector3 move;      // world-space XZ direction, magnitude <= 1
         public bool sprint, jump, dash, fire, firePressed, aim, reload, use;
         public Vector2 drive;     // vehicle: x steer, y throttle
+        public float lift;        // helicopter: +1 climb, -1 descend
         public int switchTo;      // -1 = none
         public int cycle;         // -1 / 0 / +1
 
@@ -70,6 +71,8 @@ namespace FlagRush
         public bool Grounded { get; private set; }
         /// <summary>On a ladder right now.</summary>
         public bool Climbing { get; private set; }
+        /// <summary>Set by a bot's brain while it climbs to a rooftop helicopter (bots otherwise stay on the ground).</summary>
+        public bool BotClimb;
         /// <summary>Standing at the foot of (or on) a ladder.</summary>
         public bool NearLadder { get; private set; }
         public float climbSpeed = 3.2f;
@@ -367,6 +370,7 @@ namespace FlagRush
             foreach (var v in gm.Vehicles)
             {
                 if (!v.CanEnter(this) && !v.CanTakeOver(this)) continue;
+                if (Mathf.Abs(v.transform.position.y - Pos.y) > 2.5f) continue;
                 Vector3 d = v.transform.position - Pos; d.y = 0f;
                 float dist = d.magnitude - v.Radius * 0.6f;
                 if (dist < bestD) { bestD = dist; best = v; }
@@ -508,7 +512,7 @@ namespace FlagRush
         {
             var gm = GameManager.I;
             NearLadder = false;
-            if (!isHuman || gm == null || gm.Arena == null || !gm.Arena.LadderAt(transform.position, out var lad)) { Climbing = false; return false; }
+            if ((!isHuman && !BotClimb) || gm == null || gm.Arena == null || !gm.Arena.LadderAt(transform.position, out var lad)) { Climbing = false; return false; }
             NearLadder = true;
             Vector3 pos = transform.position;
             Vector3 fwd = transform.forward; fwd.y = 0f; fwd.Normalize();

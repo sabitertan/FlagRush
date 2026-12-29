@@ -51,7 +51,8 @@ namespace FlagRush
                 if (Carrier == null || !Carrier.Alive) { Drop(Carrier != null ? Carrier.Pos : Pos); return; }
                 transform.position = Carrier.transform.TransformPoint(new Vector3(0.15f, 0.2f, -0.35f));
                 transform.rotation = Carrier.transform.rotation;
-                if (Flat(Carrier.Pos - gm.Arena.Base(Carrier.team)) < CaptureRadius && gm.FlagOf(Carrier.team).State == FlagState.Home)
+                if (Flat(Carrier.Pos - gm.Arena.Base(Carrier.team)) < CaptureRadius && Mathf.Abs(Carrier.Pos.y - gm.Arena.Base(Carrier.team).y) < 3f &&
+                    gm.FlagOf(Carrier.team).State == FlagState.Home)
                     gm.OnCapture(Carrier, this);
                 return;
             }

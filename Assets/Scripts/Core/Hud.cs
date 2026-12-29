@@ -270,7 +270,7 @@ namespace FlagRush
                 if (!v.Alive || v == me.Vehicle) continue;
                 float d = Vector3.Distance(me.Pos, v.transform.position);
                 if (d > 70f) continue;
-                if (!ToScreen(v.transform.position + Vector3.up * (v.type == VehicleType.Tank ? 3.6f : 2.8f), out var g)) continue;
+                if (!ToScreen(v.transform.position + Vector3.up * (v.type == VehicleType.Rover ? 2.8f : 3.6f), out var g)) continue;
                 Color tc = v.Driver != null ? v.Driver.team.Main() : v.homeTeam.Main();
                 Box(new Rect(g.x - 31, g.y - 1, 62, 7), new Color(0, 0, 0, 0.6f));
                 Box(new Rect(g.x - 30, g.y, 60 * v.Hp / v.maxHp, 5), tc);
@@ -448,11 +448,17 @@ namespace FlagRush
             Box(new Rect(bx + 10, by + 32, 380, 10), new Color(1, 1, 1, 0.12f));
             float hp01 = v.Hp / v.maxHp;
             Box(new Rect(bx + 10, by + 32, 380 * hp01, 10), hp01 < 0.3f ? new Color(1f, 0.4f, 0.3f) : new Color(0.5f, 0.9f, 1f));
-            if (v.type == VehicleType.Rover)
+            if (v.type == VehicleType.Heli)
+            {
+                float agl = v.transform.position.y;
+                Text(new Rect(bx + 200, by + 44, 60, 20), "ALT " + Mathf.RoundToInt(agl) + " m", sTiny, new Color(1, 1, 1, 0.7f));
+                Text(new Rect(bx, by - 24, 400, 20), "W/S fly   A/D turn   Space up   Ctrl/C down   mouse aims the gun", sTiny, new Color(1, 1, 1, 0.6f));
+            }
+            if (v.type != VehicleType.Tank)
             {
                 Text(new Rect(bx + 10, by + 44, 60, 20), "HEAT", sTiny, new Color(1, 1, 1, 0.6f));
-                Box(new Rect(bx + 52, by + 50, 200, 6), new Color(1, 1, 1, 0.12f));
-                Box(new Rect(bx + 52, by + 50, 200 * v.Heat01, 6), v.Overheated ? new Color(1f, 0.3f, 0.2f) : new Color(1f, 0.75f, 0.3f));
+                Box(new Rect(bx + 52, by + 50, v.type == VehicleType.Heli ? 140 : 200, 6), new Color(1, 1, 1, 0.12f));
+                Box(new Rect(bx + 52, by + 50, (v.type == VehicleType.Heli ? 140 : 200) * v.Heat01, 6), v.Overheated ? new Color(1f, 0.3f, 0.2f) : new Color(1f, 0.75f, 0.3f));
             }
             else
             {

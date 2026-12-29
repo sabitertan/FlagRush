@@ -229,7 +229,7 @@ namespace FlagRush
         public readonly List<Vector3> RedSpawns = new List<Vector3>();
         public readonly List<Vector3> BlueSpawns = new List<Vector3>();
         public readonly List<Vector3> PowerSpawns = new List<Vector3>();
-        public struct VehicleSpawn { public Vector3 pos; public VehicleType type; public Team team; }
+        public struct VehicleSpawn { public Vector3 pos; public VehicleType type; public Team team; public float yaw; }
         public readonly List<VehicleSpawn> VehicleSpawns = new List<VehicleSpawn>();
         public Texture2D MapTexture { get; private set; }
 
@@ -271,6 +271,7 @@ namespace FlagRush
             a.FindPosts();
             a.ResolveLadders();
             a.ComputeRooms();
+            a.ComputeHeliPads();
             a.BuildWorld(root);
             return a;
         }
@@ -782,6 +783,7 @@ namespace FlagRush
             BuildFaces(deco);
             BuildUnderpasses(walls, deco);
             BuildHouses(walls, deco);
+            BuildHeliPads(deco);
             BuildRooms(walls, deco);
             BuildTerraces(walls, deco);
             BuildStairs(walls, deco);
@@ -1287,6 +1289,74 @@ namespace FlagRush
                     Ladders.Add(new Ladder { bottom = face, inward = -n, top = RoofY, hatch = false });
                     break;
                 }
+            }
+        }
+
+        /// <summary>A rooftop helipad: where the helicopter parks, and the ladder that climbs to it.</summary>
+        public struct HeliPad { public Vector3 pos; public float yaw; public Team team; public Ladder ladder; public RectInt roof; }
+        public readonly List<HeliPad> HeliPads = new List<HeliPad>();
+
+        /// <summary>
+        /// Each team gets a helicopter on the walkable low roof ('n') with a ladder that is closest to its base,
+        /// on its own half. The pad sits along the roof's long axis.
+        /// </summary>
+        void ComputeHeliPads()
+        {
+            foreach (var team in new[] { Team.Red, Team.Blue })
+            {
+                bool left = team == Team.Red;
+                Vector3 home = Base(team);
+                float best = float.MaxValue;
+                HeliPad pick = default;
+                bool found = false;
+                foreach (var r in Rects((x, y) => bld[x, y] == 4 && (x < W / 2) == left, (x, y) => 0f))
+                {
+                    // A ladder against this roof?
+                    Ladder lad = default;
+                    bool has = false;
+                    for (int y = r.yMin; y < r.yMax && !has; y++)
+                    for (int x = r.xMin; x < r.xMax && !has; x++)
+                        for (int d = 0; d < 4 && !has; d++)
+                            if (LadderFace(x, y, d))
+                            {
+                                Vector3 n = GridToWorldDir(new Vector2Int(DX[d], DY[d]));
+                                Vector3 face = TileXZ(x, y) + n * T * 0.5f;
+                                foreach (var l in Ladders)
+                                    if (!l.hatch && (l.bottom - face).sqrMagnitude < 0.1f) { lad = l; has = true; break; }
+                            }
+                    if (!has) continue;
+                    Vector3 c = RectCenter(r);
+                    float score = Vector3.Distance(c, home) - Mathf.Max(r.width, r.height) * T * 0.5f;
+                    if (score >= best) continue;
+                    best = score;
+                    found = true;
+                    pick = new HeliPad
+                    {
+                        pos = c + Vector3.up * (RoofY + 0.02f),
+                        yaw = r.width >= r.height ? (left ? 90f : -90f) : (left ? 0f : 180f),
+                        team = team, ladder = lad, roof = r
+                    };
+                }
+                if (!found) continue;
+                HeliPads.Add(pick);
+                VehicleSpawns.Add(new VehicleSpawn { pos = pick.pos, type = VehicleType.Heli, team = team, yaw = pick.yaw });
+            }
+        }
+
+        /// <summary>Painted pad: a pale disc with an H, plus a windsock pole.</summary>
+        void BuildHeliPads(Transform deco)
+        {
+            var paint = Mats.Lit(new Color(0.92f, 0.9f, 0.84f), 0.2f);
+            var mark = Mats.Lit(new Color(0.95f, 0.78f, 0.2f), 0.2f);
+            foreach (var p in HeliPads)
+            {
+                float r = Mathf.Min(Mathf.Min(p.roof.width, p.roof.height) * T * 0.5f - 0.35f, 2.4f);
+                Mats.Prim(PrimitiveType.Cylinder, deco, "HeliPad", p.pos + Vector3.up * 0.005f, new Vector3(r * 2f, 0.004f, r * 2f), paint);
+                var rot = Quaternion.Euler(0f, p.yaw, 0f);
+                float hs = r * 0.55f;
+                Mats.TexBox(deco, "PadH", p.pos + rot * new Vector3(-hs * 0.55f, 0.02f, 0f), new Vector3(0.22f, 0.01f, hs * 1.6f), mark, 1f, false, false, rot);
+                Mats.TexBox(deco, "PadH", p.pos + rot * new Vector3(hs * 0.55f, 0.02f, 0f), new Vector3(0.22f, 0.01f, hs * 1.6f), mark, 1f, false, false, rot);
+                Mats.TexBox(deco, "PadH", p.pos + Vector3.up * 0.02f, new Vector3(hs * 1.1f, 0.01f, 0.22f), mark, 1f, false, false, rot);
             }
         }
 

@@ -23,7 +23,7 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false, climb = false, take = false, stairs = false, rooms = false;
+            bool spectate = false, climb = false, take = false, stairs = false, rooms = false, heli = false;
             int map = -1, size = -1;
             for (int i = 0; i < args.Length; i++)
             {
@@ -32,6 +32,7 @@ namespace FlagRush
                 if (args[i] == "-smokeTake") take = true;
                 if (args[i] == "-smokeStairs") stairs = true;
                 if (args[i] == "-smokeRooms") rooms = true;
+                if (args[i] == "-smokeHeli") heli = true;
                 if (args[i] == "-smokeRoomsAll") { rooms = true; RoomProbe.All = true; }
                 if (i + 1 >= args.Length) continue;
                 if (args[i] == "-smokeOut") outDir = args[i + 1];
@@ -40,6 +41,7 @@ namespace FlagRush
                 if (args[i] == "-smokeSeconds") float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out duration);
             }
             Directory.CreateDirectory(outDir);
+            BotBrain.DebugFly = true;
             Application.logMessageReceived += OnLog;
             Application.quitting += () => Write("[SMOKE] quitting event at t=" + (Time.realtimeSinceStartup - start).ToString("0.0"));
             gm = GetComponent<GameManager>();
@@ -58,6 +60,7 @@ namespace FlagRush
             start = Time.realtimeSinceStartup;
             if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
             if (take) { var tp = gameObject.AddComponent<TakeProbe>(); tp.smoke = this; tp.outDir = outDir; }
+            if (heli) { var hp = gameObject.AddComponent<HeliProbe>(); hp.smoke = this; hp.outDir = outDir; }
             if (rooms) { var rp = gameObject.AddComponent<RoomProbe>(); rp.smoke = this; rp.outDir = outDir; }
             if (stairs) { var sp = gameObject.AddComponent<StairProbe>(); sp.smoke = this; sp.outDir = outDir; }
             Write("[SMOKE] started mode=" + gm.mode + " out=" + Path.GetFullPath(outDir) + " duration=" + duration);
@@ -128,7 +131,7 @@ namespace FlagRush
         {
             var sb = new System.Text.StringBuilder();
             foreach (var v in gm.Vehicles)
-                sb.Append($"[{v.homeTeam.ToString()[0]}{v.type.ToString()[0]} hp{v.Hp:0} {(v.Driver != null ? v.Driver.name : "-")} {v.ForwardSpeed:0.0}]");
+                sb.Append($"[{v.homeTeam.ToString()[0]}{v.type.ToString()[0]} hp{v.Hp:0} {(v.Driver != null ? v.Driver.name : "-")} {v.ForwardSpeed:0.0}{(v.Flies ? $" y{v.transform.position.y:0}{(v.OnPad ? " pad" : "")}{(v.Driver != null && v.Driver.GetComponent<BotBrain>() != null ? " " + v.Driver.GetComponent<BotBrain>().FlyDebug : "")}" : "")}]");
             return sb.ToString();
         }
     }
@@ -383,6 +386,62 @@ namespace FlagRush
                 break; }
             }
             smoke.Write($"[SMOKE] rooms probe done: {ok}/{tried} doorways entered");
+        }
+    }
+    /// <summary>-smokeHeli: the player gets into the team helicopter on its roof, takes off, flies forward and lands.</summary>
+    public class HeliProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+        public string outDir;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.Player == null || gm.State != GState.Playing) yield return null;
+            var p = gm.Player;
+            var bb = p.GetComponent<BotBrain>();
+            if (bb != null) bb.enabled = false;
+            p.SetInput(SoldierInput.None);
+            Vehicle h = null;
+            foreach (var v in gm.Vehicles) if (v.Flies && v.homeTeam == p.team) h = v;
+            smoke.Write($"[SMOKE] heli: pads={gm.Arena.HeliPads.Count} mine={(h != null ? h.transform.position.ToString() : "none")} onPad={(h != null && h.OnPad)}");
+            if (h == null) yield break;
+            if (h.Driver != null) h.Driver.ExitVehicle(true);
+            var cc = p.GetComponent<CharacterController>();
+            cc.enabled = false;
+            p.transform.position = h.transform.position + Vector3.up * 2.4f;
+            cc.enabled = true;
+            yield return null;
+            p.SetInput(new SoldierInput { use = true, switchTo = -1 });
+            yield return null;
+            p.SetInput(SoldierInput.None);
+            yield return new WaitForSeconds(0.3f);
+            smoke.Write($"[SMOKE] heli entered={(p.Vehicle == h)}");
+            if (p.Vehicle != h) yield break;
+            float t0 = Time.time, maxY = 0f;
+            Vector3 start = h.transform.position;
+            bool shot = false;
+            while (Time.time - t0 < 14f && p.Vehicle == h)
+            {
+                float t = Time.time - t0;
+                var inp = new SoldierInput { switchTo = -1 };
+                if (t < 5f) inp.lift = 1f;                       // spool up and climb
+                else if (t < 9f) inp.drive = new Vector2(0.15f, 1f);
+                else inp.lift = -1f;                            // come down wherever we are
+                p.SetInput(inp);
+                maxY = Mathf.Max(maxY, h.transform.position.y);
+                if (!shot && t > 7f) { shot = true; ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "heli_air.png")); }
+                yield return null;
+            }
+            yield return new WaitForSeconds(0.5f);
+            smoke.Write($"[SMOKE] heli flight: maxY={maxY:F1} endY={h.transform.position.y:F1} landed={h.Landed} moved={Vector3.Distance(new Vector3(start.x, 0, start.z), new Vector3(h.transform.position.x, 0, h.transform.position.z)):F1} hp={h.Hp:0}");
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "heli_landed.png"));
+            yield return new WaitForSeconds(0.3f);
+            p.SetInput(new SoldierInput { use = true, switchTo = -1 });
+            yield return null;
+            p.SetInput(SoldierInput.None);
+            yield return new WaitForSeconds(0.5f);
+            smoke.Write($"[SMOKE] heli exit: onFoot={(p.Vehicle == null)} playerY={p.Pos.y:F1} alive={p.Alive}");
         }
     }
 }

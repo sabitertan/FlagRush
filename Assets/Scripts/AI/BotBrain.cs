@@ -66,6 +66,7 @@ namespace FlagRush
                 hasGoal = false;
                 target = null;
                 targetVeh = null;
+                StopBoarding();
                 s.SetInput(SoldierInput.None);
                 return;
             }
@@ -82,6 +83,7 @@ namespace FlagRush
 
             if (s.Vehicle != null)
             {
+                StopBoarding();
                 if (wantVehicle != null || rideStart < 0f)
                 {
                     // Just got in: the goal was the vehicle itself, so pick the real one.
@@ -90,13 +92,21 @@ namespace FlagRush
                     ChooseGoal(gm);
                     Repath(gm);
                 }
-                DriveUpdate(gm, dt);
+                if (s.Vehicle.Flies) FlyUpdate(gm, dt); else DriveUpdate(gm, dt);
                 return;
             }
             rideStart = -1f;
+            if (boardHeli != null && !BoardValid()) StopBoarding();
 
             var inp = SoldierInput.None;
             Vector3 move = FollowPath(gm);
+            bool special = false;
+            if (boardHeli != null)
+            {
+                var bm = BoardMove(gm, ref inp);
+                if (bm.HasValue) { move = bm.Value; special = true; }
+            }
+            else if (OnRoof(gm)) { move = RoofEscape(gm); special = true; }
             float turn = Mathf.Lerp(90f, 260f, skill);
 
             if (target != null || targetVeh != null)
@@ -127,7 +137,7 @@ namespace FlagRush
                 inp.aim = s.CurrentIndex == 2 && dist > 20f || (s.CurrentIndex == 0 && dist > 28f && skill > 0.6f);
 
                 // Duel movement: strafe and hop (carriers just run).
-                if (s.Carrying == null && dist < 30f)
+                if (s.Carrying == null && dist < 30f && !special)
                 {
                     strafeT -= dt;
                     if (strafeT <= 0f) { strafeSign = -strafeSign; strafeT = Random.Range(0.9f, 2f); }
@@ -169,7 +179,7 @@ namespace FlagRush
                 inp.dash = true;
 
             // Stuck: hop, re-path and wiggle.
-            if (move.sqrMagnitude > 0.05f && (s.Pos - lastPos).sqrMagnitude < 0.0009f)
+            if (!special && move.sqrMagnitude > 0.05f && (s.Pos - lastPos).sqrMagnitude < 0.0009f)
             {
                 stuckT += dt;
                 if (stuckT > 0.5f)
@@ -330,19 +340,162 @@ namespace FlagRush
                 if (p != null && (role == BotRole.Attacker || Vector3.Distance(p.Pos, myBase) < 22f)) g = p.Pos;
             }
             wantVehicle = null;
+            if (boardHeli != null && BoardValid())
+            {
+                SetGoal(gm, s.Pos.y > Arena.RoofY - 0.7f ? boardHeli.transform.position : LadderFoot(boardLad));
+                return;
+            }
+            if (s.Vehicle == null && (role == BotRole.Attacker || s.Carrying != null) && target == null &&
+                Vector3.Distance(s.Pos, g) > 45f && TryClaimHeli(gm))
+            {
+                SetGoal(gm, LadderFoot(boardLad));
+                return;
+            }
             if (s.Vehicle == null && (role == BotRole.Attacker || s.Carrying != null) && target == null &&
                 Vector3.Distance(s.Pos, g) > 45f)
             {
                 float bestD = 24f;
                 foreach (var v in gm.Vehicles)
                 {
-                    if (!v.CanEnter(s) || v.homeTeam != s.team) continue;
+                    // Any free vehicle, either team's. A helicopter only if it's down at street level (rooftop ones are boarded by ladder).
+                    if (!v.CanEnter(s) || (v.Flies && Mathf.Abs(v.transform.position.y - s.Pos.y) > 1.5f)) continue;
                     float d = Vector3.Distance(s.Pos, v.transform.position);
                     if (d < bestD) { bestD = d; wantVehicle = v; }
                 }
                 if (wantVehicle != null) g = wantVehicle.transform.position;
             }
             SetGoal(gm, g);
+        }
+
+        // ------------------------------------------------------------ rooftop helicopter
+
+        // Bot boarding a parked helicopter: walk to its roof's ladder, climb, cross the roof, get in.
+        Vehicle boardHeli;
+        Arena.Ladder boardLad;
+        float boardStart;
+        static readonly Dictionary<Vehicle, BotBrain> heliClaims = new Dictionary<Vehicle, BotBrain>();
+
+        bool BoardValid() => boardHeli != null && boardHeli.OnPad && boardHeli.CanEnter(s) && Time.time - boardStart < 40f;
+
+        void StopBoarding()
+        {
+            if (boardHeli != null && heliClaims.TryGetValue(boardHeli, out var who) && who == this) heliClaims.Remove(boardHeli);
+            boardHeli = null;
+            s.BotClimb = false;
+        }
+
+        /// <summary>A parked helicopter worth climbing to: on its pad, free, its ladder close, not claimed by a teammate.</summary>
+        bool TryClaimHeli(GameManager gm)
+        {
+            foreach (var v in gm.Vehicles)
+            {
+                if (!v.Flies || !v.OnPad || !v.CanEnter(s)) continue;
+                if (heliClaims.TryGetValue(v, out var who) && who != this && who != null && who.boardHeli == v && who.s.Alive) continue;
+                foreach (var pad in gm.Arena.HeliPads)
+                {
+                    if ((pad.pos - v.PadPos).sqrMagnitude > 1f) continue;
+                    Vector3 foot = LadderFoot(pad.ladder);
+                    if (Vector3.Distance(s.Pos, foot) > 32f) continue;
+                    boardHeli = v;
+                    boardLad = pad.ladder;
+                    boardStart = Time.time;
+                    heliClaims[v] = this;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        static Vector3 LadderFoot(Arena.Ladder l) => l.bottom - l.inward * 0.6f;
+
+        bool OnRoof(GameManager gm) => s.Pos.y > Arena.RoofY - 0.7f && gm.Arena.IsBlockedAt(s.Pos) && !s.Climbing;
+
+        /// <summary>Movement while boarding; null when the normal path should be used (walking to the ladder).</summary>
+        Vector3? BoardMove(GameManager gm, ref SoldierInput inp)
+        {
+            var lad = boardLad;
+            if (s.Climbing) return lad.inward;
+            if (s.Pos.y > lad.top - 0.7f)
+            {
+                Vector3 to = boardHeli.transform.position - s.Pos; to.y = 0f;
+                if (to.magnitude < Soldier.EnterRange + boardHeli.Radius * 0.6f - 0.6f) inp.use = true;
+                return to.normalized;
+            }
+            Vector3 tf = LadderFoot(lad) - s.Pos; tf.y = 0f;
+            if (tf.magnitude < 1.3f) { s.BotClimb = true; return lad.inward; }
+            return null;
+        }
+
+        /// <summary>Stuck up on a roof (helicopter gone, or landed there): walk out through the ladder gap and drop down.</summary>
+        Vector3 RoofEscape(GameManager gm)
+        {
+            float best = float.MaxValue;
+            Arena.Ladder pick = default;
+            foreach (var l in gm.Arena.Ladders)
+            {
+                if (l.hatch || Mathf.Abs(l.top - s.Pos.y) > 1.2f) continue;
+                Vector3 d = l.bottom - s.Pos; d.y = 0f;
+                if (d.sqrMagnitude < best) { best = d.sqrMagnitude; pick = l; }
+            }
+            if (best == float.MaxValue) return Vector3.zero;
+            Vector3 gap = pick.bottom + pick.inward * 0.9f;
+            Vector3 to = gap - s.Pos; to.y = 0f;
+            return to.magnitude < 0.5f ? -pick.inward : to.normalized;
+        }
+
+        // ------------------------------------------------------------ flying
+
+        float flyStuckT, climbUntil;
+        public string FlyDebug = "";
+        public static bool DebugFly;   // smoke tests log what flying bots are doing
+
+        void FlyUpdate(GameManager gm, float dt)
+        {
+            var v = s.Vehicle;
+            var inp = SoldierInput.None;
+            Vector3 pos = v.transform.position;
+            Vector3 flat = goal - pos; flat.y = 0f;
+            float dist = flat.magnitude;
+            float since = Time.time - rideStart;
+
+            // Down and near the goal (or badly hurt and down): get out.
+            if (v.Landed && since > 3f && (dist < 12f || v.Hp < v.maxHp * 0.3f || since > 60f))
+            {
+                inp.use = true; s.SetInput(inp); return;
+            }
+
+            // Teams cruise at different heights so the two helicopters never meet head-on; if blocked anyway, climb.
+            float cruise = s.team == Team.Red ? 20f : 26f;
+            flyStuckT = (v.Velocity.magnitude < 1f && since > 6f) ? flyStuckT + dt : 0f;
+            if (flyStuckT > 1.5f) { flyStuckT = 0f; climbUntil = Time.time + 2.5f; }
+            if (Time.time < climbUntil) cruise += 5f;
+            bool overGoal = dist < 3.5f;
+            bool hurt = v.Hp < v.maxHp * 0.3f;
+            float lift;
+            if (overGoal || hurt) lift = -1f;                                  // land
+            else lift = Mathf.Clamp((cruise - pos.y) / 3f, -1f, 1f);          // hold cruise height
+            float ang = Vector3.SignedAngle(v.transform.forward, flat, Vector3.up);
+            float steer = dist > 1.5f ? Mathf.Clamp(ang / 30f, -1f, 1f) : 0f;
+            float throttle = 0f;
+            if (pos.y > Mathf.Min(18f, cruise - 2f) || overGoal) throttle = Mathf.Lerp(1f, 0.15f, Mathf.Abs(ang) / 90f) * Mathf.Clamp(dist / 18f, 0.15f, 1f);
+            if (overGoal) throttle = Mathf.Clamp(dist / 6f, 0f, 0.3f);
+            if (hurt && !overGoal && pos.y < 8f) throttle *= 0.3f;
+            inp.drive = new Vector2(steer, throttle);
+            inp.lift = lift;
+            if (DebugFly) FlyDebug = $"goal={goal} dist={dist:F1} ang={ang:F0} thr={throttle:F2} lift={lift:F2}";
+
+            Vector3? aim = null;
+            if (targetVeh != null) aim = targetVeh.Center;
+            else if (target != null) aim = target.Pos + Vector3.up * 1.1f;
+            float turn = Mathf.Lerp(60f, 170f, skill);
+            if (aim.HasValue)
+            {
+                Vector3 a = HumanAim(aim.Value, Vector3.Distance(v.Center, aim.Value), dt);
+                Look(a, turn, dt);
+                if (seen > Mathf.Lerp(1.2f, 0.6f, skill) && Bursting() && v.GunAngleTo(a) < 6f) { inp.fire = true; inp.firePressed = true; }
+            }
+            else Look(s.EyePos + v.transform.forward * 20f + Vector3.down * 6f, turn * 0.5f, dt);
+            s.SetInput(inp);
         }
 
         // ------------------------------------------------------------ driving

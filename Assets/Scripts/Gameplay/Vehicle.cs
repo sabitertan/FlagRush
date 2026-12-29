@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace FlagRush
 {
-    public enum VehicleType { Rover, Tank }
+    public enum VehicleType { Rover, Tank, Heli }
 
     /// <summary>
     /// Arcade vehicle on the flat arena. The driver's SoldierInput.drive (x steer, y throttle) drives it,
@@ -15,7 +15,7 @@ namespace FlagRush
     {
         public VehicleType type;
         public Team homeTeam;
-        public string DisplayName => type == VehicleType.Rover ? "ROVER" : "TANK";
+        public string DisplayName => type == VehicleType.Rover ? "ROVER" : type == VehicleType.Tank ? "TANK" : "HELI";
 
         [Header("Handling")]
         public float maxSpeed, reverseSpeed, accel, brake, drag, turnRate, grip;
@@ -27,9 +27,16 @@ namespace FlagRush
         public float Hp { get; private set; }
         public bool Alive { get; private set; } = true;
         public Soldier Driver { get; private set; }
-        public bool ProtectsDriver => type == VehicleType.Tank;
-        public bool AllowsFlagCarrier => type == VehicleType.Rover;
-        public Vector3 Center => transform.position + Vector3.up * (type == VehicleType.Tank ? 1.2f : 0.9f);
+        public bool ProtectsDriver => type != VehicleType.Rover;
+        public bool AllowsFlagCarrier => true;   // anyone can take any vehicle, flag carriers included
+        public bool Flies => type == VehicleType.Heli;
+        /// <summary>Helicopter resting on something (its pad, a roof or the street).</summary>
+        public bool Landed { get; private set; } = true;
+        public Vector3 PadPos => padPos;
+        /// <summary>Parked on its rooftop pad: reach it by the roof's ladder.</summary>
+        public bool OnPad => Alive && (transform.position - padPos).sqrMagnitude < 2.5f && Landed;
+        public const float MaxAltitude = 34f;
+        public Vector3 Center => transform.position + Vector3.up * (type == VehicleType.Tank ? 1.2f : type == VehicleType.Heli ? 1.2f : 0.9f);
         public float Radius => halfL;
         public float Width => halfW * 2f;
         public float ForwardSpeed => Vector3.Dot(rb.linearVelocity, transform.forward);
@@ -38,14 +45,15 @@ namespace FlagRush
         public bool Overheated => overheated;
         public float Reload01 => type == VehicleType.Tank ? 1f - Mathf.Clamp01((nextFire - Time.time) / Arsenal.TankCannon.interval) : 1f;
         public Vector3 AimPoint { get; private set; }
-        public float CamDistance => type == VehicleType.Tank ? 10f : 7.5f;
-        public float CamHeight => type == VehicleType.Tank ? 3.6f : 2.8f;
+        public float CamDistance => type == VehicleType.Tank ? 10f : type == VehicleType.Heli ? 12f : 7.5f;
+        public float CamHeight => type == VehicleType.Tank ? 3.6f : type == VehicleType.Heli ? 4.2f : 2.8f;
         public float RespawnLeft => Mathf.Max(0f, respawnT);
         public Soldier LastAttacker { get; private set; }
 
         Rigidbody rb;
         BoxCollider box;
-        Transform visual, turret, barrel, muzzle;
+        Transform visual, turret, barrel, muzzle, rotor, tailRotor;
+        float spool, rotorAngle, groundRoll, visRoll;
         Vector3 seatLocal, padPos;
         Quaternion padRot;
         float halfW, halfL;
@@ -137,7 +145,7 @@ namespace FlagRush
                 muzzle.SetParent(barrel, false);
                 muzzle.localPosition = new Vector3(0, 0, 0.95f);
             }
-            else
+            else if (type == VehicleType.Tank)
             {
                 maxSpeed = 7.5f; reverseSpeed = 4f; accel = 5f; brake = 12f; drag = 4f; turnRate = 48f; grip = 30f; maxHp = 750f;
                 pivotTurn = true;
@@ -174,12 +182,70 @@ namespace FlagRush
                 muzzle.SetParent(barrel, false);
                 muzzle.localPosition = new Vector3(0, 0, 2.8f);
             }
+            else
+            {
+                // Helicopter: closed cockpit, chin gun, flies. Lives on a rooftop pad.
+                maxSpeed = 20f; reverseSpeed = 8f; accel = 9f; brake = 12f; drag = 6f; turnRate = 75f; grip = 10f; maxHp = 420f;
+                halfW = 1.0f; halfL = 2.4f;
+                rb.mass = 1500f;
+                box.center = new Vector3(0f, 0.92f, 0.2f);   // bottom flush with the skids
+                box.size = new Vector3(1.9f, 1.8f, 4.8f);
+                seatLocal = new Vector3(0f, 0.9f, 0.9f);
+                var glass = Mats.Lit(new Color(0.08f, 0.12f, 0.15f), 0.95f);
+
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    VBox(visual, "Skid", new Vector3(s * 0.85f, 0.08f, 0.2f), new Vector3(0.12f, 0.12f, 3.6f), metal);
+                    VBox(visual, "SkidTip", new Vector3(s * 0.85f, 0.16f, 2.05f), new Vector3(0.12f, 0.12f, 0.3f), metal);
+                    for (int f = -1; f <= 1; f += 2)
+                        VBox(visual, "Strut", new Vector3(s * 0.72f, 0.38f, 0.2f + f * 1.0f), new Vector3(0.08f, 0.6f, 0.08f), metal);
+                }
+                VBox(visual, "Cabin", new Vector3(0f, 1.15f, 0.4f), new Vector3(1.7f, 1.3f, 2.9f), main);
+                VBox(visual, "Belly", new Vector3(0f, 0.58f, 0.4f), new Vector3(1.4f, 0.16f, 2.6f), dark);
+                VBox(visual, "Nose", new Vector3(0f, 0.98f, 2.1f), new Vector3(1.4f, 0.95f, 0.6f), dark);
+                VBox(visual, "Canopy", new Vector3(0f, 1.48f, 1.55f), new Vector3(1.52f, 0.72f, 1.25f), glass);
+                VBox(visual, "DoorWindow", new Vector3(0f, 1.42f, 0.2f), new Vector3(1.74f, 0.5f, 0.9f), glass);
+                VBox(visual, "EngineHousing", new Vector3(0f, 1.98f, -0.25f), new Vector3(1.1f, 0.5f, 1.9f), dark);
+                VBox(visual, "Exhaust", new Vector3(0f, 2.0f, -1.3f), new Vector3(0.5f, 0.35f, 0.3f), gear);
+                VBox(visual, "TailBoom", new Vector3(0f, 1.4f, -2.75f), new Vector3(0.36f, 0.36f, 3.4f), main);
+                VBox(visual, "TailFin", new Vector3(0f, 1.95f, -4.35f), new Vector3(0.12f, 1.0f, 0.65f), main);
+                VBox(visual, "Stabiliser", new Vector3(0f, 1.45f, -3.9f), new Vector3(1.6f, 0.07f, 0.4f), dark);
+                VBox(visual, "NavL", new Vector3(-0.8f, 0.98f, 1.9f), new Vector3(0.06f, 0.1f, 0.1f), Mats.Unlit(new Color(1f, 0.15f, 0.1f)));
+                VBox(visual, "NavR", new Vector3(0.8f, 0.98f, 1.9f), new Vector3(0.06f, 0.1f, 0.1f), Mats.Unlit(new Color(0.2f, 1f, 0.3f)));
+                VBox(visual, "TeamStripe", new Vector3(0f, 1.0f, -2.2f), new Vector3(0.4f, 0.12f, 1.2f), Mats.Unlit(homeTeam.Main()));
+
+                rotor = new GameObject("Rotor").transform;
+                rotor.SetParent(visual, false);
+                rotor.localPosition = new Vector3(0f, 2.38f, -0.2f);
+                VBox(rotor, "Mast", new Vector3(0f, -0.1f, 0f), new Vector3(0.14f, 0.32f, 0.14f), metal);
+                VBox(rotor, "Hub", new Vector3(0f, 0.06f, 0f), new Vector3(0.4f, 0.1f, 0.4f), gear);
+                VBox(rotor, "BladeA", new Vector3(0f, 0.08f, 0f), new Vector3(7.2f, 0.04f, 0.28f), gear);
+                VBox(rotor, "BladeB", new Vector3(0f, 0.08f, 0f), new Vector3(0.28f, 0.04f, 7.2f), gear);
+                tailRotor = new GameObject("TailRotor").transform;
+                tailRotor.SetParent(visual, false);
+                tailRotor.localPosition = new Vector3(0.12f, 1.95f, -4.45f);
+                VBox(tailRotor, "TailBladeA", Vector3.zero, new Vector3(0.04f, 1.25f, 0.14f), gear);
+                VBox(tailRotor, "TailBladeB", Vector3.zero, new Vector3(0.04f, 0.14f, 1.25f), gear);
+
+                turret = new GameObject("ChinGun").transform;
+                turret.SetParent(visual, false);
+                turret.localPosition = new Vector3(0f, 0.5f, 2.2f);
+                VBox(turret, "GunBall", Vector3.zero, new Vector3(0.34f, 0.3f, 0.34f), dark);
+                barrel = new GameObject("GunPitch").transform;
+                barrel.SetParent(turret, false);
+                barrel.localPosition = Vector3.zero;
+                VBox(barrel, "Gun", new Vector3(0f, 0f, 0.42f), new Vector3(0.12f, 0.12f, 0.8f), gear);
+                muzzle = new GameObject("Muzzle").transform;
+                muzzle.SetParent(barrel, false);
+                muzzle.localPosition = new Vector3(0f, 0f, 0.85f);
+            }
 
             flash = Mats.Box(muzzle, "Flash", Vector3.zero, Vector3.one * (type == VehicleType.Tank ? 0.7f : 0.25f), Mats.Unlit(new Color(1f, 0.8f, 0.4f, 0.95f)));
             flash.SetActive(false);
 
             engine = gameObject.AddComponent<AudioSource>();
             engine.clip = Sfx.EngineClip(type == VehicleType.Tank);
+            if (type == VehicleType.Heli) rb.mass = 1500f;
             engine.loop = true;
             engine.spatialBlend = 1f;
             engine.rolloffMode = AudioRolloffMode.Linear;
@@ -226,6 +292,16 @@ namespace FlagRush
                 -transform.right * (halfW + 1.1f), transform.right * (halfW + 1.1f),
                 -transform.forward * (halfL + 1.2f), transform.forward * (halfL + 1.2f)
             };
+            if (type == VehicleType.Heli)
+            {
+                // Beside it at its own height (pad on a roof, street), or straight down if it's in the air.
+                foreach (var o in offsets)
+                {
+                    Vector3 p = transform.position + o + Vector3.up * 0.1f;
+                    if (!Physics.CheckCapsule(p + Vector3.up * 0.45f, p + Vector3.up * 1.4f, 0.42f, Ragdoll.ShotMask, QueryTriggerInteraction.Ignore)) return p;
+                }
+                return transform.position + Vector3.down * 0.6f;
+            }
             foreach (var o in offsets)
             {
                 Vector3 p = transform.position + o;
@@ -245,6 +321,8 @@ namespace FlagRush
             bool live = Driver != null && gm != null && gm.State == GState.Playing;
             float throttle = live ? Mathf.Clamp(input.drive.y, -1f, 1f) : 0f;
             float steer = live ? Mathf.Clamp(input.drive.x, -1f, 1f) : 0f;
+
+            if (type == VehicleType.Heli) { Fly(dt, live, throttle, steer); return; }
 
             Vector3 fwd = transform.forward;
             Vector3 v = rb.linearVelocity; v.y = 0f;
@@ -298,6 +376,49 @@ namespace FlagRush
             return vy;
         }
 
+        /// <summary>
+        /// Helicopter flight: W/S fly forward/back, A/D yaw, lift (Space/Ctrl) climbs and descends. The rotor has to
+        /// spool up first; with nobody at the controls it settles to whatever is below it.
+        /// </summary>
+        void Fly(float dt, bool live, float throttle, float steer)
+        {
+            bool manned = Driver != null;
+            spool = Mathf.MoveTowards(spool, manned ? 1f : 0f, dt * (manned ? 0.6f : 0.35f));
+            bool powered = spool > 0.6f;
+            float lift = live && powered ? Mathf.Clamp(input.lift, -1f, 1f) : 0f;
+            if (!powered) throttle = steer = 0f;
+
+            Landed = Physics.Raycast(rb.position + Vector3.up * 0.3f, Vector3.down, 0.42f, Ragdoll.ShotMask, QueryTriggerInteraction.Ignore);
+            Vector3 fwd = transform.forward;
+            Vector3 v = rb.linearVelocity;
+            Vector3 h = new Vector3(v.x, 0f, v.z);
+            Vector3 want = fwd * (throttle >= 0f ? throttle * maxSpeed : throttle * reverseSpeed);
+            if (Landed && lift <= 0f) want = Vector3.zero;
+            h = Vector3.MoveTowards(h, want, (Mathf.Abs(throttle) > 0.05f ? accel : drag) * dt);
+
+            float wantVy = !powered ? -6f : lift * 7f;
+            if (rb.position.y > MaxAltitude && wantVy > 0f) wantVy = 0f;
+            vy = Mathf.MoveTowards(vy, wantVy, 14f * dt);
+            if (Landed && vy < 0f) vy = 0f;
+            // Stay over the town: the arena edge is a soft wall, and never below street level.
+            var arena = GameManager.I != null ? GameManager.I.Arena : null;
+            if (arena != null)
+            {
+                Vector3 pos = rb.position;
+                float hx = arena.SizeX * 0.5f - 3f, hz = arena.SizeZ * 0.5f - 3f;
+                if (pos.x > hx && h.x > 0f) h.x = -2f; else if (pos.x < -hx && h.x < 0f) h.x = 2f;
+                if (pos.z > hz && h.z > 0f) h.z = -2f; else if (pos.z < -hz && h.z < 0f) h.z = 2f;
+                if (pos.y < 0f) { rb.position = new Vector3(pos.x, 0.02f, pos.z); if (vy < 0f) vy = 0f; }
+            }
+            rb.linearVelocity = h + Vector3.up * vy;
+            rb.angularVelocity = new Vector3(0f, steer * turnRate * Mathf.Deg2Rad, 0f);
+
+            // Lean into the motion (visual only).
+            groundPitch = Landed ? 0f : Vector3.Dot(h, fwd) / maxSpeed * 11f;
+            groundRoll = Landed ? 0f : -steer * 9f;
+            groundDrop = 0f;
+        }
+
         void RamCheck(float speed)
         {
             var gm = GameManager.I;
@@ -330,7 +451,14 @@ namespace FlagRush
                 float k = 1f - Mathf.Exp(-12f * dt);
                 visPitch = Mathf.Lerp(visPitch, groundPitch, k);
                 visDrop = Mathf.Lerp(visDrop, groundDrop, k);
-                visual.localRotation = Quaternion.Euler(visPitch, 0f, 0f);
+                visRoll = Mathf.Lerp(visRoll, groundRoll, k);
+                visual.localRotation = Quaternion.Euler(visPitch, 0f, visRoll);
+                if (rotor != null)
+                {
+                    rotorAngle += spool * 1300f * dt;
+                    rotor.localRotation = Quaternion.Euler(0f, rotorAngle, 0f);
+                    tailRotor.localRotation = Quaternion.Euler(rotorAngle * 1.7f, 0f, 0f);
+                }
                 visual.localPosition = new Vector3(0f, visDrop, 0f);
             }
 
@@ -345,8 +473,16 @@ namespace FlagRush
             }
 
             float spd = new Vector2(Velocity.x, Velocity.z).magnitude;
-            engine.volume = Sfx.Muted ? 0f : Driver != null ? 0.35f : 0f;
-            engine.pitch = 0.6f + spd / maxSpeed * 0.9f;
+            if (type == VehicleType.Heli)
+            {
+                engine.volume = Sfx.Muted ? 0f : 0.4f * spool;
+                engine.pitch = 0.45f + spool * 0.5f + spd / maxSpeed * 0.25f;
+            }
+            else
+            {
+                engine.volume = Sfx.Muted ? 0f : Driver != null ? 0.35f : 0f;
+                engine.pitch = 0.6f + spd / maxSpeed * 0.9f;
+            }
 
             heat = Mathf.MoveTowards(heat, 0f, dt * 0.45f);
             if (overheated && heat < 0.3f) overheated = false;
@@ -357,7 +493,7 @@ namespace FlagRush
 
             bool live = gm != null && gm.State == GState.Playing;
             if (!live) return;
-            if (type == VehicleType.Rover && input.fire && !overheated && Time.time >= nextFire) FireMG();
+            if (type != VehicleType.Tank && input.fire && !overheated && Time.time >= nextFire) FireMG();
             if (type == VehicleType.Tank && (input.fire || input.firePressed) && Time.time >= nextFire) FireCannon();
         }
 
@@ -386,6 +522,7 @@ namespace FlagRush
             Vector3 local = transform.InverseTransformPoint(target) - turret.localPosition;
             float wantYaw = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
             if (type == VehicleType.Rover) wantYaw = Mathf.Clamp(wantYaw, -110f, 110f);
+            if (type == VehicleType.Heli) wantYaw = Mathf.Clamp(wantYaw, -75f, 75f);
             float curYaw = turret.localEulerAngles.y;
             float yawSpeed = type == VehicleType.Tank ? 70f : 420f;
             turret.localRotation = Quaternion.Euler(0f, Mathf.MoveTowardsAngle(curYaw, wantYaw, yawSpeed * dt), 0f);
@@ -393,7 +530,7 @@ namespace FlagRush
             Vector3 fromBarrel = target - barrel.position;
             Vector3 inTurret = turret.InverseTransformDirection(fromBarrel);
             float wantPitch = -Mathf.Atan2(inTurret.y, new Vector2(inTurret.x, inTurret.z).magnitude) * Mathf.Rad2Deg;
-            wantPitch = Mathf.Clamp(wantPitch, -25f, type == VehicleType.Tank ? 8f : 15f);
+            wantPitch = type == VehicleType.Heli ? Mathf.Clamp(wantPitch, -12f, 75f) : Mathf.Clamp(wantPitch, -25f, type == VehicleType.Tank ? 8f : 15f);
             float curPitch = barrel.localEulerAngles.x;
             barrel.localRotation = Quaternion.Euler(Mathf.MoveTowardsAngle(curPitch, wantPitch, yawSpeed * dt), 0f, 0f);
         }
@@ -492,7 +629,7 @@ namespace FlagRush
             rb.rotation = padRot;
             rb.linearVelocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;
-            vy = 0f; groundPitch = groundDrop = visPitch = visDrop = 0f;
+            vy = 0f; groundPitch = groundDrop = visPitch = visDrop = groundRoll = visRoll = 0f; spool = 0f; Landed = true;
             visual.localPosition = Vector3.zero; visual.localRotation = Quaternion.identity;
             Hp = maxHp;
             heat = 0f;
