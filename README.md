@@ -17,7 +17,7 @@ All art, sound and maps are generated from code, so there are no imported assets
 
 ## Automated smoke test
 ```
-Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeSize 0-2] [-smokeClimb] [-smokeTake] [-smokeStairs] -screen-fullscreen 0
+Builds/Windows/FlagRush.exe -smoke -smokeOut <dir> -smokeSeconds 60 [-smokeSpectate] [-smokeMap 0-5] [-smokeSize 0-2] [-smokeClimb] [-smokeTake] [-smokeStairs] [-smokeRooms|-smokeRoomsAll] -screen-fullscreen 0
 ```
 This plays a match at 3× speed with a bot in the player slot, so the first-person view and HUD are exercised. With `-smokeSpectate` it runs bots only. It saves screenshots and `smoke_log.txt`, then quits. Exit code 0 means no errors or exceptions were logged.
 
@@ -38,6 +38,7 @@ This plays a match at 3× speed with a bot in the player slot, so the first-pers
   | Boulevard | a broad tree-lined avenue with side alleys; the most vehicle-friendly map | Overcast |
 - **Taking vehicles from bots**: press E next to a vehicle a bot is driving. A teammate gets out and hands it over. An enemy can be thrown out of a rover going under 6 m/s; tanks are closed, so you have to destroy an enemy tank.
 - **Houses and rooftops**: every map has houses you can enter and shoot from through chest-high windows. Their flat roofs, and some low buildings, can be walked on and have a waist-high parapet to shoot over. To reach a roof, walk into a ladder (W) to climb it, either against an outside wall or up through a roof hatch inside a house. S climbs down, and Space jumps off. You can drop back down off the edge or through the hatch. Bots fight through the houses but don't climb.
+- **Every town building can be entered**: the ground floor of each block is split into rooms, one per lot, about 4 m high with the upper storeys above. Each room has a doorway onto the street (sometimes two, which makes it a shortcut) and windows on its other street sides. Door placement is mirrored between the two halves, so maps stay fair. Only the outer boundary walls, and rooms with no street to open onto, stay solid. Bots path through rooms using the doorways; vehicles stay out.
 - **Map size** (menu): Compact, Large (the default) or Huge, which scales every tile to 3, 4.5 or 6 m.
 
 ## Graphics
@@ -89,7 +90,7 @@ WASD move · mouse look · **LMB** fire · **RMB** aim (ADS) · **R** reload · 
 | Vehicle speed, HP, handling, turret, respawn | `Assets/Scripts/Gameplay/Vehicle.cs` |
 | Rockets and tank shells (projectiles and splash) | `Assets/Scripts/Gameplay/Shell.cs`, `Combat.Explode` in `Weapons.cs` |
 
-Map legend: `#` building, `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad, `H` house interior with window openings, `D` house interior with doorways, `h` house interior with a ladder up through a roof hatch, `n` low building with a walkable roof, `L` ladder up to the roof next to it. Bots path across height levels using only the stairs, and through houses using only doorways. Vehicles drive up stairs onto terraces too, but a bot only takes a vehicle up stairs that are wide enough for it.
+Map legend: `#` building (ground floor becomes enterable rooms; the outer boundary stays solid), `.` street, `+` terrace (1.8 m up), `> < A V` stairs rising east, west, north or south, `u` underpass or arcade, `c` crates, `w` low wall, `T` tree, `R` flag base, `r` spawn, `P` power-up spot, `*` power-up on a terrace, `v` rover pad, `t` tank pad, `H` house interior with window openings, `D` house interior with doorways, `h` house interior with a ladder up through a roof hatch, `n` low building with a walkable roof, `L` ladder up to the roof next to it. Bots path across height levels using only the stairs, and through houses using only doorways. Vehicles drive up stairs onto terraces too, but a bot only takes a vehicle up stairs that are wide enough for it.
 
 ## Web build (GitHub Pages)
 

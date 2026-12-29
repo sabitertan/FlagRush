@@ -217,6 +217,11 @@ namespace FlagRush
         sbyte[,] ramp;          // -1 none, else 0 east, 1 west, 2 north, 3 south (direction of rise)
         byte[,] bld;            // 0 none, 1 house interior (windows), 2 interior with doors, 3 interior with hatch ladder, 4 low building
         sbyte[,] ladderDir;     // ladder tiles: index into DX/DY toward the roof it leans on, else -1
+        // Enterable ground floors of the town blocks: '#' tiles keep their building mass above RoofY, but the
+        // ground floor is a room. room = id (tiles of one 2x2 lot), doorMask/winMask = DX/DY edges with a doorway / window.
+        short[,] room;
+        byte[,] doorMask, winMask;
+        bool rotSym;
         /// <summary>A climbable ladder: against a wall (inward points at the wall) or free-standing under a roof hatch.</summary>
         public struct Ladder { public Vector3 bottom, inward; public float top; public bool hatch; }
         public readonly List<Ladder> Ladders = new List<Ladder>();
@@ -238,7 +243,7 @@ namespace FlagRush
             index = ((index % Count) + Count) % Count;
             var def = Maps[index];
             int hw = def.rows[0].Length;
-            var a = new Arena { Name = def.name, W = hw * 2, H = def.rows.Length, Index = index };
+            var a = new Arena { Name = def.name, W = hw * 2, H = def.rows.Length, Index = index, rotSym = def.rot };
             a.wall = new bool[a.W, a.H];
             a.roof = new bool[a.W, a.H];
             a.prop = new byte[a.W, a.H];
@@ -265,6 +270,7 @@ namespace FlagRush
             if (a.BlueSpawns.Count == 0) a.BlueSpawns.Add(a.BlueBase);
             a.FindPosts();
             a.ResolveLadders();
+            a.ComputeRooms();
             a.BuildWorld(root);
             return a;
         }
@@ -357,17 +363,108 @@ namespace FlagRush
             new Vector2(p.x / SizeX + 0.5f, 0.5f - p.z / SizeZ);
 
         bool In(int x, int y) => x >= 0 && y >= 0 && x < W && y < H;
-        public bool IsBlocked(int x, int y) => !In(x, y) || wall[x, y] || prop[x, y] != 0 || bld[x, y] == 4;
-        bool Interior(int x, int y) => In(x, y) && bld[x, y] >= 1 && bld[x, y] <= 3;
+        public bool IsBlocked(int x, int y) => !In(x, y) || (wall[x, y] && room[x, y] < 0) || prop[x, y] != 0 || bld[x, y] == 4;
+        bool Hollow(int x, int y) => In(x, y) && room[x, y] >= 0;
+        bool Interior(int x, int y) => In(x, y) && ((bld[x, y] >= 1 && bld[x, y] <= 3) || room[x, y] >= 0);
         bool RoofTile(int x, int y) => In(x, y) && bld[x, y] != 0;
         /// <summary>Doorway or open floor between two tiles (house walls block, except on door tiles).</summary>
         bool EdgeOpen(int ax, int ay, int bx, int by)
         {
             bool ia = Interior(ax, ay), ib = Interior(bx, by);
+            bool ra = Hollow(ax, ay), rb = Hollow(bx, by);
+            if (ra || rb)
+            {
+                if (ra && rb) return room[ax, ay] == room[bx, by];
+                if (ia && ib) return false;                       // room next to a house: solid wall
+                int d = DirIndex(bx - ax, by - ay);
+                return ra ? ((doorMask[ax, ay] >> d) & 1) != 0 : ((doorMask[bx, by] >> (d ^ 1)) & 1) != 0;
+            }
             if (ia == ib) return true;
             return ia ? bld[ax, ay] == 2 : bld[bx, by] == 2;
         }
         public bool IsWall(int x, int y) => !In(x, y) || wall[x, y];
+        static int DirIndex(int dx, int dy) => dx > 0 ? 0 : dx < 0 ? 1 : dy > 0 ? 2 : 3;
+
+        /// <summary>Street tile a doorway (or a window) of a room may open onto.</summary>
+        bool RoomOpening(int x, int y, bool door) =>
+            In(x, y) && !wall[x, y] && bld[x, y] == 0 && lvl[x, y] == 0 && ramp[x, y] < 0 && (!door || (prop[x, y] == 0 && ladderDir[x, y] < 0));
+
+        /// <summary>
+        /// Splits every inner building block into ground-floor rooms (one per 2x2 lot) and gives each room a
+        /// doorway (sometimes two) and windows onto the street. Decided on the left half and mirrored, so it stays fair.
+        /// Rooms with no street to open onto stay solid.
+        /// </summary>
+        void ComputeRooms()
+        {
+            room = new short[W, H];
+            doorMask = new byte[W, H];
+            winMask = new byte[W, H];
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) room[x, y] = -1;
+            int half = W / 2;
+            short next = 0;
+            var tiles = new List<Vector2Int>();
+            var doors = new List<(Vector2Int t, int d)>();
+            for (int y = 1; y < H - 1; y++)
+            for (int x = 1; x < half; x++)
+            {
+                if (!wall[x, y] || room[x, y] >= 0) continue;
+                int lx = x / 2, ly = y / 2;
+                tiles.Clear(); doors.Clear();
+                tiles.Add(new Vector2Int(x, y));
+                room[x, y] = next;
+                for (int i = 0; i < tiles.Count; i++)
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int nx = tiles[i].x + DX[d], ny = tiles[i].y + DY[d];
+                        if (nx < 1 || nx >= half || ny < 1 || ny >= H - 1 || !wall[nx, ny] || room[nx, ny] >= 0) continue;
+                        if (nx / 2 != lx || ny / 2 != ly) continue;
+                        room[nx, ny] = next;
+                        tiles.Add(new Vector2Int(nx, ny));
+                    }
+                foreach (var t in tiles)
+                    for (int d = 0; d < 4; d++)
+                        if (RoomOpening(t.x + DX[d], t.y + DY[d], true)) doors.Add((t, d));
+                if (doors.Count == 0)
+                {
+                    foreach (var t in tiles) room[t.x, t.y] = -1;
+                    continue;
+                }
+                int hash = Hash(lx * 13 + 5, ly * 17 + 3);
+                var first = doors[hash % doors.Count];
+                doorMask[first.t.x, first.t.y] |= (byte)(1 << first.d);
+                if ((hash >> 8) % 3 == 0)
+                    foreach (var o in doors)
+                        if (o.d != first.d) { doorMask[o.t.x, o.t.y] |= (byte)(1 << o.d); break; }
+                foreach (var t in tiles)
+                    for (int d = 0; d < 4; d++)
+                        if (((doorMask[t.x, t.y] >> d) & 1) == 0 && RoomOpening(t.x + DX[d], t.y + DY[d], false))
+                            winMask[t.x, t.y] |= (byte)(1 << d);
+                next++;
+            }
+            // Mirror onto the right half (edge directions flip with the symmetry).
+            for (int y = 0; y < H; y++)
+            for (int x = 0; x < half; x++)
+            {
+                if (room[x, y] < 0) continue;
+                int mx = W - 1 - x, my = rotSym ? H - 1 - y : y;
+                if (!wall[mx, my]) continue;
+                room[mx, my] = (short)(room[x, y] + next);
+                doorMask[mx, my] = MirrorMask(doorMask[x, y]);
+                winMask[mx, my] = MirrorMask(winMask[x, y]);
+            }
+        }
+
+        byte MirrorMask(byte m)
+        {
+            int r = 0;
+            for (int d = 0; d < 4; d++)
+            {
+                if (((m >> d) & 1) == 0) continue;
+                int md = d < 2 ? d ^ 1 : (rotSym ? d ^ 1 : d);
+                r |= 1 << md;
+            }
+            return (byte)r;
+        }
         public bool IsRoofed(int x, int y) => In(x, y) && roof[x, y];
 
         static Vector2Int RampDir(int r) =>
@@ -410,6 +507,27 @@ namespace FlagRush
             }
             return list;
         }
+
+        /// <summary>Every room doorway: a point on the street in front of it and the direction into the room.</summary>
+        public List<(Vector3 outside, Vector3 inward)> Doorways()
+        {
+            var list = new List<(Vector3, Vector3)>();
+            for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                if (!Hollow(x, y)) continue;
+                for (int d = 0; d < 4; d++)
+                    if (((doorMask[x, y] >> d) & 1) != 0)
+                    {
+                        Vector3 n = GridToWorldDir(new Vector2Int(DX[d], DY[d]));
+                        list.Add((TileXZ(x, y) + n * T, -n));
+                    }
+            }
+            return list;
+        }
+
+        public bool InRoom(Vector3 p) { var t = WorldToTile(p); return Hollow(t.x, t.y); }
+        public int RoomTiles { get { int n = 0; for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) if (Hollow(x, y)) n++; return n; } }
 
         public bool IsBlockedAt(Vector3 p)
         {
@@ -564,7 +682,7 @@ namespace FlagRush
                 {
                     int nx = cx + d.x, ny = cy + d.y;
                     if (IsBlocked(nx, ny)) continue;
-                    if (vehicleWidth > 0f && ramp[nx, ny] >= 0 && vehicleWidth > T - 0.3f) continue;
+                    if (vehicleWidth > 0f && ((ramp[nx, ny] >= 0 && vehicleWidth > T - 0.3f) || Interior(nx, ny))) continue;
                     bool diag = d.x != 0 && d.y != 0;
                     if (diag ? !CanDiag(cx, cy, nx, ny) : !CanStep(cx, cy, nx, ny)) continue;
                     int ni = nx + ny * W;
@@ -664,6 +782,7 @@ namespace FlagRush
             BuildFaces(deco);
             BuildUnderpasses(walls, deco);
             BuildHouses(walls, deco);
+            BuildRooms(walls, deco);
             BuildTerraces(walls, deco);
             BuildStairs(walls, deco);
 
@@ -693,6 +812,10 @@ namespace FlagRush
             foreach (var mf in deco.GetComponentsInChildren<MeshFilter>())
                 if (mf.sharedMesh != null && (mf.sharedMesh.name == "TexBox" || mf.sharedMesh.name == "Prism")) batch.Add(mf.gameObject);
             StaticBatchingUtility.Combine(batch.ToArray(), deco.gameObject);
+            batch.Clear();
+            foreach (var mf in walls.GetComponentsInChildren<MeshFilter>())
+                if (mf.sharedMesh != null && mf.sharedMesh.name == "TexBox") batch.Add(mf.gameObject);
+            StaticBatchingUtility.Combine(batch.ToArray(), walls.gameObject);
         }
 
         // ---------------------------------------------------------------- buildings
@@ -723,6 +846,7 @@ namespace FlagRush
                 if (Look.desert) storeys = Mathf.Min(storeys, 3);
                 float h = (1.2f + storeys * 3.1f) * scale;
                 if (storeys == 1 && (openX || openY)) h = 3.9f * scale;
+                if (room[x, y] >= 0) h = Mathf.Max(h, RoofY + 0.7f);
                 // Never lower than a terrace next to it plus a parapet.
                 for (int d = 0; d < 4; d++)
                     if (In(x + DX[d], y + DY[d]) && lvl[x + DX[d], y + DY[d]] == 1) h = Mathf.Max(h, LevelH + 3.2f);
@@ -771,12 +895,13 @@ namespace FlagRush
         void BuildBlocks(Transform walls, Transform deco)
         {
             float pm = Mats.Meters(Surf.Plaster);
-            foreach (var r in Rects((x, y) => wall[x, y], (x, y) => wallH[x, y] * 1000f + (wallTint[x, y].r + wallTint[x, y].g * 7f)))
+            foreach (var r in Rects((x, y) => wall[x, y], (x, y) => wallH[x, y] * 1000f + (wallTint[x, y].r + wallTint[x, y].g * 7f) + (room[x, y] >= 0 ? 50f : 0f)))
             {
                 float h = wallH[r.xMin, r.yMin];
+                float y0 = Hollow(r.xMin, r.yMin) ? RoofY : 0f;
                 Vector3 c = RectCenter(r);
                 Vector3 size = new Vector3(r.width * T, h, r.height * T);
-                Mats.TexBox(walls, "Building", c + Vector3.up * h * 0.5f, size, Mats.Surface(Surf.Plaster, wallTint[r.xMin, r.yMin]), pm, true);
+                Mats.TexBox(walls, "Building", c + Vector3.up * (y0 + h) * 0.5f, new Vector3(size.x, h - y0, size.z), Mats.Surface(Surf.Plaster, wallTint[r.xMin, r.yMin]), pm, true);
                 Roof(deco, r, c, size);
             }
         }
@@ -893,14 +1018,17 @@ namespace FlagRush
                     Mats.TexBox(deco, "Coping", face + Vector3.up * (h + 0.08f) - n * 0.06f, FaceSize(n, T + 0.12f, 0.2f, 0.3f), stoneM, 1.5f);
                     if (wall[nx, ny] || bld[nx, ny] != 0) continue;
                     float baseY = ramp[nx, ny] >= 0 ? 0f : lvl[nx, ny] * LevelH;
-                    Mats.TexBox(deco, "Plinth", face + Vector3.up * (baseY + 0.45f) + n * 0.04f, FaceSize(n, T, 0.9f, 0.08f), plinth, 1.5f);
+                    bool hollow = Hollow(x, y);
+                    if (!hollow || baseY > 0f || ramp[nx, ny] >= 0)
+                        Mats.TexBox(deco, "Plinth", face + Vector3.up * (baseY + 0.45f) + n * 0.04f, FaceSize(n, T, 0.9f, 0.08f), plinth, 1.5f);
                     if (roof[nx, ny] || ramp[nx, ny] >= 0) continue;
-                    Facade(deco, x, y, face, n, baseY, h);
+                    Facade(deco, x, y, face, n, baseY, h, hollow);
                 }
             }
         }
 
-        void Facade(Transform deco, int x, int y, Vector3 face, Vector3 n, float baseY, float h)
+        /// <param name="hollow">The ground floor is a real room: no painted-on door or lamp, windows only above it.</param>
+        void Facade(Transform deco, int x, int y, Vector3 face, Vector3 n, float baseY, float h, bool hollow = false)
         {
             Vector3 along = Vector3.Cross(Vector3.up, n);
             int hash = Hash(x * 7 + (int)(n.x * 3), y * 5 + (int)(n.z * 3));
@@ -913,7 +1041,7 @@ namespace FlagRush
             bool border = x == 0 || y == 0 || x == W - 1 || y == H - 1;
 
             // Ground floor: doors and gates.
-            bool door = avail > 3.2f && ((border && (hash % 3) == 0) || (!border && (hash % 5) == 0));
+            bool door = !hollow && avail > 3.2f && ((border && (hash % 3) == 0) || (!border && (hash % 5) == 0));
             if (door)
             {
                 float off = ((hash >> 4) & 1) == 0 ? -T * 0.2f : T * 0.2f;
@@ -937,7 +1065,7 @@ namespace FlagRush
             // Upper floor windows, one row per storey.
             int count = T >= 5.5f ? 2 : 1;
             int row = 0;
-            for (float wy = baseY + 3.7f; wy < h - 1.0f; wy += 3.1f, row++)
+            for (float wy = hollow ? Mathf.Max(baseY + 3.7f, RoofY + 1.9f) : baseY + 3.7f; wy < h - 1.0f; wy += 3.1f, row++)
             for (int i = 0; i < count; i++)
             {
                 float off = count == 1 ? 0f : (i == 0 ? -T * 0.25f : T * 0.25f);
@@ -947,7 +1075,7 @@ namespace FlagRush
                 if (!Look.desert && row == 0 && ((hash >> (14 + i)) % 4) == 0) Balcony(deco, wp, n, along);
             }
             // Wall lamp now and then.
-            if ((hash % 7) == 2 && avail > 3.5f)
+            if (!hollow && (hash % 7) == 2 && avail > 3.5f)
             {
                 Vector3 lp = face + along * (T * 0.35f) + Vector3.up * (baseY + 2.6f);
                 Mats.TexBox(deco, "LampArm", lp + n * 0.18f, FaceSize(n, 0.05f, 0.05f, 0.36f), Mats.Surface(Surf.Metal, Color.white), 0.5f);
@@ -1189,6 +1317,43 @@ namespace FlagRush
             if (!In(lx, ly) || ladderDir[lx, ly] < 0) return false;
             int k = ladderDir[lx, ly];
             return lx + DX[k] == x && ly + DY[k] == y;
+        }
+
+        /// <summary>Ground-floor rooms inside the town blocks: floor, ceiling lamp, and walls with doorways and windows.</summary>
+        void BuildRooms(Transform walls, Transform deco)
+        {
+            var floorM = Look.desert ? Mats.Surface(Surf.Stone, new Color(0.95f, 0.82f, 0.66f)) : Mats.Surface(Surf.Wood, new Color(0.74f, 0.6f, 0.46f));
+            var lampM = Mats.Lit(new Color(1f, 0.92f, 0.7f), 0.8f);
+            var beamM = Mats.Surface(Surf.Wood, new Color(0.45f, 0.34f, 0.24f));
+            for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                if (!Hollow(x, y)) continue;
+                Vector3 c = TileXZ(x, y);
+                var plaster = Mats.Surface(Surf.Plaster, wallTint[x, y]);
+                int hash = Hash(x * 5 + 9, y * 13 + 1);
+                Mats.TexBox(deco, "RoomFloor", c + Vector3.up * 0.015f, new Vector3(T, 0.03f, T), floorM, 1.2f);
+                if ((hash & 1) == 0)
+                    Mats.TexBox(deco, "CeilingLamp", c + Vector3.up * (RoofY - 0.12f), new Vector3(0.3f, 0.12f, 0.3f), lampM, 1f);
+                else if (!Look.desert)
+                    Mats.TexBox(deco, "CeilingBeam", c + Vector3.up * (RoofY - 0.1f), (hash & 2) == 0 ? new Vector3(T, 0.2f, 0.22f) : new Vector3(0.22f, 0.2f, T), beamM, 1.2f);
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx = x + DX[d], ny = y + DY[d];
+                    Vector3 n = GridToWorldDir(new Vector2Int(DX[d], DY[d]));
+                    Vector3 along = Vector3.Cross(Vector3.up, n);
+                    if (Hollow(nx, ny))
+                    {
+                        // Party wall between two rooms, built once on the shared edge.
+                        if (room[nx, ny] != room[x, y] && (d == 0 || d == 2))
+                            RoomWall(walls, deco, c + n * T * 0.5f, n, along, RoofY, 0, plaster, 0);
+                        continue;
+                    }
+                    if (!In(nx, ny) || wall[nx, ny] || bld[nx, ny] == 4) continue;   // the neighbour's own mass is the wall
+                    int kind = ((doorMask[x, y] >> d) & 1) != 0 ? 2 : ((winMask[x, y] >> d) & 1) != 0 ? 1 : 0;
+                    RoomWall(walls, deco, c + n * (T * 0.5f - 0.15f), n, along, RoofY, kind, plaster, hash >> d);
+                }
+            }
         }
 
         void BuildHouses(Transform walls, Transform deco)
@@ -1465,7 +1630,11 @@ namespace FlagRush
             for (int y = 1; y < H - 1; y++)
             for (int x = 1; x < W - 1; x++)
             {
-                if (IsBlocked(x, y) || ramp[x, y] >= 0 || roof[x, y] || bld[x, y] != 0 || ladderDir[x, y] >= 0) continue;
+                if (IsBlocked(x, y) || wall[x, y] || ramp[x, y] >= 0 || roof[x, y] || bld[x, y] != 0 || ladderDir[x, y] >= 0) continue;
+                bool doorway = false;
+                for (int d = 0; d < 4; d++)
+                    if (Hollow(x + DX[d], y + DY[d]) && ((doorMask[x + DX[d], y + DY[d]] >> (d ^ 1)) & 1) != 0) doorway = true;
+                if (doorway) continue;
                 int hash = Hash(x * 3 + 1, y * 11 + 2);
                 if (hash % 9 != 0) continue;
                 Vector3 p = TileToWorld(x, y);
@@ -1640,7 +1809,8 @@ namespace FlagRush
             {
                 Vector3 p = TileToWorld(x, y);
                 Color c;
-                if (wall[x, y]) c = wallC;
+                if (wall[x, y] && room[x, y] < 0) c = wallC;
+                else if (wall[x, y]) c = Color.Lerp(wallC, new Color(0.55f, 0.4f, 0.28f), 0.55f);
                 else if (bld[x, y] == 4) c = new Color(0.52f, 0.47f, 0.4f);
                 else if (prop[x, y] != 0) c = prop[x, y] == 3 ? new Color(0.35f, 0.5f, 0.3f) : CrateC;
                 else

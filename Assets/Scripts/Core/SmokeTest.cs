@@ -23,7 +23,7 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false, climb = false, take = false, stairs = false;
+            bool spectate = false, climb = false, take = false, stairs = false, rooms = false;
             int map = -1, size = -1;
             for (int i = 0; i < args.Length; i++)
             {
@@ -31,6 +31,8 @@ namespace FlagRush
                 if (args[i] == "-smokeClimb") climb = true;
                 if (args[i] == "-smokeTake") take = true;
                 if (args[i] == "-smokeStairs") stairs = true;
+                if (args[i] == "-smokeRooms") rooms = true;
+                if (args[i] == "-smokeRoomsAll") { rooms = true; RoomProbe.All = true; }
                 if (i + 1 >= args.Length) continue;
                 if (args[i] == "-smokeOut") outDir = args[i + 1];
                 if (args[i] == "-smokeMap") int.TryParse(args[i + 1], out map);
@@ -56,6 +58,7 @@ namespace FlagRush
             start = Time.realtimeSinceStartup;
             if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
             if (take) { var tp = gameObject.AddComponent<TakeProbe>(); tp.smoke = this; tp.outDir = outDir; }
+            if (rooms) { var rp = gameObject.AddComponent<RoomProbe>(); rp.smoke = this; rp.outDir = outDir; }
             if (stairs) { var sp = gameObject.AddComponent<StairProbe>(); sp.smoke = this; sp.outDir = outDir; }
             Write("[SMOKE] started mode=" + gm.mode + " out=" + Path.GetFullPath(outDir) + " duration=" + duration);
         }
@@ -323,6 +326,63 @@ namespace FlagRush
                 yield return new WaitForSeconds(0.3f);
             }
             smoke.Write("[SMOKE] stairs probe done");
+        }
+    }
+    /// <summary>-smokeRooms: walks the player through room doorways and checks they end up inside.</summary>
+    public class RoomProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+        public string outDir;
+        public static bool All;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.Player == null || gm.State != GState.Playing) yield return null;
+            var p = gm.Player;
+            var bb = p.GetComponent<BotBrain>();
+            if (bb != null) bb.enabled = false;
+            var doors = gm.Arena.Doorways();
+            smoke.Write($"[SMOKE] rooms: {gm.Arena.RoomTiles} room tiles, {doors.Count} doorways, tile {Arena.T}");
+            int ok = 0, tried = 0, shots = 0;
+            for (int k = 0; k < doors.Count && (All || tried < 10); k += All ? 1 : Mathf.Max(1, doors.Count / 10))
+            {
+                while (gm.State != GState.Playing) yield return null;
+                if (!p.Alive || p.Vehicle != null) { yield return new WaitForSeconds(4f); if (!p.Alive || p.Vehicle != null) continue; }
+                tried++;
+                var (outside, inward) = doors[k];
+                for (int attempt = 0; attempt < 2; attempt++) {
+                var cc = p.GetComponent<CharacterController>();
+                cc.enabled = false;
+                p.transform.position = outside + Vector3.up * 0.1f;
+                cc.enabled = true;
+                p.Yaw = Quaternion.LookRotation(inward).eulerAngles.y;
+                float t0 = Time.time, nextTrace = 0f;
+                bool inside = false;
+                var trace = new System.Text.StringBuilder();
+                while (Time.time - t0 < 2.5f)
+                {
+                    if (Time.time - t0 >= nextTrace) { nextTrace += 0.25f; trace.Append($" {p.Pos.x:F1},{p.Pos.z:F1}{(p.Climbing ? "C" : "")}{(p.Vehicle != null ? "V" : "")}"); }
+                    p.SetInput(new SoldierInput { move = inward, switchTo = -1 });
+                    if (gm.Arena.InRoom(p.Pos)) inside = true;
+                    if (inside && Time.time - t0 > 1.2f) break;
+                    yield return null;
+                }
+                p.SetInput(SoldierInput.None);
+                float nearV = float.MaxValue;
+                foreach (var v in gm.Vehicles) if (v.Alive) nearV = Mathf.Min(nearV, Vector3.Distance(v.transform.position, p.Pos));
+                if (!inside) smoke.Write($"[SMOKE] room door #{k} attempt {attempt}: missed, nearest vehicle {nearV:F1} m, trace:{trace}");
+                if (!inside && attempt == 1)
+                    foreach (var col in Physics.OverlapCapsule(outside + Vector3.up * 0.5f, outside + Vector3.up * 1.5f, 0.45f))
+                        smoke.Write($"[SMOKE]    overlaps {col.name} ({col.GetType().Name}) parent={(col.transform.parent ? col.transform.parent.name : "-")} bounds={col.bounds.center} size={col.bounds.size}");
+                if (!inside && attempt == 0) { yield return new WaitForSeconds(1f); continue; }
+                if (inside) ok++;
+                if (!All || !inside) smoke.Write($"[SMOKE] room door #{k}: inside={inside} at {p.Pos} from {outside} state={gm.State} alive={p.Alive} in={inward} trace:{trace}");
+                if (inside && shots < 3) { shots++; p.Yaw += 180f; p.Pitch = 0f; yield return new WaitForSeconds(0.25f); ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "room_" + shots + ".png")); }
+                yield return new WaitForSeconds(0.3f);
+                break; }
+            }
+            smoke.Write($"[SMOKE] rooms probe done: {ok}/{tried} doorways entered");
         }
     }
 }
