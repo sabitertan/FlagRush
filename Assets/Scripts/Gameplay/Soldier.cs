@@ -513,6 +513,7 @@ namespace FlagRush
             var gm = GameManager.I;
             NearLadder = false;
             if ((!isHuman && !BotClimb) || gm == null || gm.Arena == null || !gm.Arena.LadderAt(transform.position, out var lad)) { Climbing = false; return false; }
+            if (!isHuman && lad.hatch) { Climbing = false; return false; }
             NearLadder = true;
             Vector3 pos = transform.position;
             Vector3 fwd = transform.forward; fwd.y = 0f; fwd.Normalize();

@@ -43,7 +43,7 @@ namespace FlagRush
             fx.life = fx.maxLife = life;
             fx.gravity = gravity;
             var gm = GameManager.I;
-            if (gm != null && gm.Arena != null) fx.floorY = gm.Arena.FloorAt(pos) + 0.03f;
+            if (gm != null && gm.Arena != null) fx.floorY = gm.Arena.SurfaceBelow(pos) + 0.03f;
             fx.startScale = go.transform.localScale;
         }
 
