@@ -160,11 +160,13 @@ namespace FlagRush
             yield return new WaitForSeconds(0.3f);
             smoke.Write("[SMOKE] probe player vehicle=" + (p.Vehicle != null) + " pos=" + p.Pos);
             smoke.Write("[SMOKE] ladders=" + gm.Arena.Ladders.Count);
-            for (int pass = 0; pass < 3; pass++)
+            for (int pass = 0; pass < 4; pass++)
             {
                 bool hatch = pass > 0;
-                int idx = pass == 2 ? gm.Arena.Ladders.FindLastIndex(l => l.hatch) : gm.Arena.Ladders.FindIndex(l => l.hatch == hatch);
-                string tag = pass == 0 ? "wall" : pass == 1 ? "hatch" : "building";
+                int idx = pass == 3 ? gm.Arena.Ladders.FindLastIndex(l => l.hatch && l.bottom.y > 1f)
+                        : pass == 2 ? gm.Arena.Ladders.FindLastIndex(l => l.hatch && l.bottom.y < 1f)
+                        : gm.Arena.Ladders.FindIndex(l => l.hatch == hatch);
+                string tag = pass == 0 ? "wall" : pass == 1 ? "hatch" : pass == 2 ? "building" : "roof";
                 if (idx < 0) { smoke.Write("[SMOKE] climb hatch=" + hatch + " none on this map"); continue; }
                 var lad = gm.Arena.Ladders[idx];
                 Vector3 inward = hatch ? Vector3.left : lad.inward;
@@ -193,7 +195,7 @@ namespace FlagRush
                 }
                 driving = false;
                 p.SetInput(new SoldierInput { switchTo = -1 });
-                smoke.Write($"[SMOKE] climb {tag} climbed={climbed} maxY={maxY:0.00} endY={p.Pos.y:0.00} roofY={Arena.RoofY} alive={p.Alive} grounded={p.Grounded}");
+                smoke.Write($"[SMOKE] climb {tag} climbed={climbed} maxY={maxY:0.00} endY={p.Pos.y:0.00} top={lad.top} alive={p.Alive} grounded={p.Grounded}");
                 p.Yaw += 180f;
                 p.Pitch = 8f;
                 yield return new WaitForSeconds(0.4f);
