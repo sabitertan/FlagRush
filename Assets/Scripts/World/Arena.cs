@@ -278,6 +278,7 @@ namespace FlagRush
             a.ResolveLadders();
             a.ComputeRooms();
             a.ComputeHeliPads();
+            a.ComputeUpperDoors();
             a.BuildWorld(root);
             return a;
         }
@@ -859,6 +860,7 @@ namespace FlagRush
             BuildUnderpasses(walls, deco);
             BuildHouses(walls, deco);
             BuildHeliPads(deco);
+            BuildBridges(walls, deco);
             BuildRooms(walls, deco);
             BuildTerraces(walls, deco);
             BuildStairs(walls, deco);
@@ -1420,6 +1422,171 @@ namespace FlagRush
             }
         }
 
+        // Upper-floor doorways: onto a helipad roof (or a walkway to it) and onto balconies.
+        byte[,] upDoorMask, balconyMask;
+        /// <summary>A plank walkway at first-floor height over a street tile: from a helipad roof (behind it, against d) to a building (ahead, along d).</summary>
+        public struct Bridge { public Vector2Int street; public int d, len; }
+        public readonly List<Bridge> Bridges = new List<Bridge>();
+
+        bool BridgeStreet(int x, int y) { return BridgeOf(x, y, out _); }
+        bool BridgeOf(int x, int y, out Bridge found)
+        {
+            foreach (var b in Bridges)
+                for (int k = 0; k < b.len; k++)
+                    if (b.street.x + DX[b.d] * k == x && b.street.y + DY[b.d] * k == y) { found = b; return true; }
+            found = default;
+            return false;
+        }
+        bool BridgeFace(int px, int py, int d) { foreach (var b in Bridges) if (b.d == d && b.street.x - DX[d] == px && b.street.y - DY[d] == py) return true; return false; }
+
+        /// <summary>
+        /// Buildings next to a helipad roof get upper-floor doorways straight onto it; the nearest building one street
+        /// away gets a doorway and a walkway across. Elsewhere some upper-floor walls open onto balconies.
+        /// </summary>
+        void ComputeUpperDoors()
+        {
+            upDoorMask = new byte[W, H];
+            balconyMask = new byte[W, H];
+            foreach (var pad in HeliPads)
+            {
+                var r = pad.roof;
+                float best = float.MaxValue;
+                Bridge pick = default;
+                int bx = -1, by = -1;
+                for (int y = r.yMin; y < r.yMax; y++)
+                for (int x = r.xMin; x < r.xMax; x++)
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int nx = x + DX[d], ny = y + DY[d];
+                        if (Hollow(nx, ny)) { upDoorMask[nx, ny] |= (byte)(1 << (d ^ 1)); continue; }
+                        // A walkway over one or two street tiles to the nearest building.
+                        for (int len = 1; len <= 2; len++)
+                        {
+                            int sx = nx + DX[d] * (len - 1), sy = ny + DY[d] * (len - 1);
+                            if (!In(sx, sy) || wall[sx, sy] || bld[sx, sy] != 0 || roof[sx, sy] || ramp[sx, sy] >= 0 || lvl[sx, sy] != 0 ||
+                                ladderDir[sx, sy] >= 0 || prop[sx, sy] == 3) break;
+                            int fx = sx + DX[d], fy = sy + DY[d];
+                            if (!Hollow(fx, fy)) continue;
+                            float dist = len * 100f + Vector3.Distance(TileXZ(nx, ny), new Vector3(pad.pos.x, 0f, pad.pos.z)) + d * 0.01f;
+                            if (dist < best)
+                            {
+                                best = dist;
+                                pick = new Bridge { street = new Vector2Int(nx, ny), d = d, len = len };
+                                bx = fx; by = fy;
+                            }
+                            break;
+                        }
+                    }
+                if (bx >= 0)
+                {
+                    Bridges.Add(pick);
+                    upDoorMask[bx, by] |= (byte)(1 << (pick.d ^ 1));
+                }
+            }
+            int half = W / 2;
+            for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                if (!Hollow(x, y)) continue;
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx = x + DX[d], ny = y + DY[d];
+                    if (((upDoorMask[x, y] >> d) & 1) != 0) continue;
+                    if (!RoomOpening(nx, ny, false) || roof[nx, ny] || prop[nx, ny] == 3 || BridgeStreet(nx, ny)) continue;
+                    // Decide on the left half's coordinates so both halves match.
+                    int cx = x, cy = y, cd = d;
+                    if (x >= half) { cx = W - 1 - x; cy = rotSym ? H - 1 - y : y; cd = d < 2 ? d ^ 1 : (rotSym ? d ^ 1 : d); }
+                    if (Hash(cx * 17 + cd * 5 + 3, cy * 23 + cd) % 6 == 0) balconyMask[x, y] |= (byte)(1 << d);
+                }
+            }
+        }
+
+        /// <summary>Probe helper: every upper-floor exit as (start, walking direction, kind).</summary>
+        public List<(Vector3 from, Vector3 dir, string kind)> UpperExits()
+        {
+            var list = new List<(Vector3, Vector3, string)>();
+            for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                if (!Hollow(x, y)) continue;
+                for (int d = 0; d < 4; d++)
+                {
+                    Vector3 n = GridToWorldDir(new Vector2Int(DX[d], DY[d]));
+                    Vector3 c = TileXZ(x, y) + Vector3.up * (RoofY + 0.1f);
+                    if (((balconyMask[x, y] >> d) & 1) != 0) list.Add((c + n * (T * 0.5f - 0.5f), n, "balcony"));
+                    else if (((upDoorMask[x, y] >> d) & 1) != 0)
+                    {
+                        int nx = x + DX[d], ny = y + DY[d];
+                        Bridge br = default;
+                        bool bridge = In(nx, ny) && BridgeOf(nx, ny, out br);
+                        Vector3 from = bridge ? TileXZ(nx, ny) + n * (T * (br.len - 0.5f) + 0.7f) : TileXZ(x, y) + n * (T * 0.5f + 0.8f);
+                        list.Add((from + Vector3.up * (RoofY + 0.1f), -n, bridge ? "bridge" : "pad"));
+                    }
+                }
+            }
+            return list;
+        }
+
+        static GameObject ColliderOnly(Transform parent, string name, Vector3 pos, Vector3 size)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = pos;
+            go.AddComponent<BoxCollider>().size = size;
+            return go;
+        }
+
+        /// <summary>Iron railing along a run: top and bottom rails, balusters, and a collider so nobody walks through.</summary>
+        void Railing(Transform walls, Transform deco, Vector3 a, Vector3 b, Material iron)
+        {
+            Vector3 mid = (a + b) * 0.5f, run = b - a;
+            float len = run.magnitude;
+            bool alongX = Mathf.Abs(run.x) > Mathf.Abs(run.z);
+            Vector3 sz(float h, float t) => alongX ? new Vector3(len, h, t) : new Vector3(t, h, len);
+            Mats.TexBox(deco, "RailTop", mid + Vector3.up * 1.0f, sz(0.06f, 0.08f), iron, 0.5f);
+            Mats.TexBox(deco, "RailLow", mid + Vector3.up * 0.12f, sz(0.04f, 0.05f), iron, 0.5f);
+            int posts = Mathf.Max(2, Mathf.RoundToInt(len / 0.22f));
+            for (int i = 0; i <= posts; i++)
+                Mats.TexBox(deco, "Baluster", Vector3.Lerp(a, b, i / (float)posts) + Vector3.up * 0.55f, new Vector3(0.035f, 0.9f, 0.035f), iron, 0.5f);
+            ColliderOnly(walls, "RailCollider", mid + Vector3.up * 0.55f, sz(1.1f, 0.12f));
+        }
+
+        /// <summary>A walk-out balcony on an upper-floor doorway: stone slab on brackets with railings.</summary>
+        void UsableBalcony(Transform walls, Transform deco, Vector3 c, Vector3 n, Vector3 along, Material iron)
+        {
+            float w = Mathf.Min(2.4f, T - 0.4f), dep = 1.2f;
+            Vector3 face = c + n * T * 0.5f + Vector3.up * RoofY;
+            Mats.TexBox(walls, "BalconySlab", face + n * (dep * 0.5f) + Vector3.down * 0.1f, FaceSize(n, w, 0.2f, dep), stoneM, 1.5f, true);
+            for (int s = -1; s <= 1; s += 2)
+                Mats.TexBox(deco, "Corbel", face + along * s * (w * 0.38f) + n * 0.3f + Vector3.down * 0.42f, FaceSize(n, 0.18f, 0.5f, 0.55f), stoneM, 1.5f);
+            Vector3 fl = face + n * (dep - 0.05f) - along * (w * 0.5f), fr = face + n * (dep - 0.05f) + along * (w * 0.5f);
+            Railing(walls, deco, fl, fr, iron);
+            Railing(walls, deco, face - along * (w * 0.5f) + n * 0.02f, fl, iron);
+            Railing(walls, deco, face + along * (w * 0.5f) + n * 0.02f, fr, iron);
+        }
+
+        /// <summary>Plank walkways from helipad roofs across a street to a building's upper floor.</summary>
+        void BuildBridges(Transform walls, Transform deco)
+        {
+            var plank = Mats.Surface(Surf.Wood, new Color(0.62f, 0.48f, 0.34f));
+            var iron = Mats.Surface(Surf.PaintedMetal, new Color(0.18f, 0.19f, 0.19f));
+            const float w = 1.6f;
+            foreach (var b in Bridges)
+            {
+                Vector3 n = GridToWorldDir(new Vector2Int(DX[b.d], DY[b.d]));
+                Vector3 c = TileXZ(b.street.x, b.street.y) + n * (T * (b.len - 1) * 0.5f);
+                Vector3 along = Vector3.Cross(Vector3.up, n);
+                float len = T * b.len + 0.5f;
+                Mats.TexBox(walls, "Walkway", c + Vector3.up * (RoofY - 0.08f), FaceSize(n, w, 0.16f, len), plank, 1.2f, true);
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    Mats.TexBox(deco, "WalkwayBeam", c + along * s * (w * 0.45f) + Vector3.up * (RoofY - 0.26f), FaceSize(n, 0.14f, 0.22f, len), plank, 1.2f);
+                    Vector3 a = c + along * s * (w * 0.5f) - n * (T * b.len * 0.5f) + Vector3.up * RoofY;
+                    Railing(walls, deco, a, a + n * T * b.len, iron);
+                }
+            }
+        }
+
         /// <summary>Painted pad: a pale disc with an H, plus a windsock pole.</summary>
         void BuildHeliPads(Transform deco)
         {
@@ -1476,6 +1643,7 @@ namespace FlagRush
             var lampM = Mats.Lit(new Color(1f, 0.92f, 0.7f), 0.8f);
             var beamM = Mats.Surface(Surf.Wood, new Color(0.45f, 0.34f, 0.24f));
             float upperH = Floor2Top - RoofY;
+            var balconyIron = Mats.Surface(Surf.PaintedMetal, new Color(0.16f, 0.17f, 0.17f));
             for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
             {
@@ -1580,7 +1748,9 @@ namespace FlagRush
                         RoomWall(walls, deco, e, n, along, RoofY, kind, plaster, hash >> d);
                     }
                     // Upper floor: windows all round, except where an overpass block sits against it.
-                    RoomWall(walls, deco, e, n, along, upperH, roof[nx, ny] ? 0 : 1, plaster, hash >> (d + 3), RoofY);
+                    bool upDoor = ((upDoorMask[x, y] >> d) & 1) != 0, balcony = ((balconyMask[x, y] >> d) & 1) != 0;
+                    RoomWall(walls, deco, e, n, along, upperH, upDoor || balcony ? 2 : roof[nx, ny] ? 0 : 1, plaster, hash >> (d + 3), RoofY);
+                    if (balcony) UsableBalcony(walls, deco, c, n, along, balconyIron);
                 }
             }
         }
@@ -1654,6 +1824,7 @@ namespace FlagRush
                     Vector3 along = Vector3.Cross(Vector3.up, n);
                     Vector3 e = c + n * (T * 0.5f - 0.15f);
                     bool ladder = LadderFace(x, y, d);
+                    bool walkway = bld[x, y] == 4 && BridgeFace(x, y, d);
 
                     // Walls of the room toward open ground: door, window or (behind a ladder) solid.
                     if (Interior(x, y) && In(nx, ny) && !wall[nx, ny] && !RoofTile(nx, ny))
@@ -1664,9 +1835,9 @@ namespace FlagRush
                     // Parapet around the roof (shoot over it), with a gap where a ladder arrives.
                     if (In(nx, ny) && (RoofTile(nx, ny) || (wall[nx, ny] && wallH[nx, ny] > RoofY + 0.6f))) continue;
                     const float ph = 1.0f;
-                    if (ladder)
+                    if (ladder || walkway)
                     {
-                        const float gap = 1.3f;
+                        float gap = ladder ? 1.3f : 1.8f;
                         float sw = (T - gap) * 0.5f;
                         for (int s = -1; s <= 1; s += 2)
                         {
@@ -1674,7 +1845,7 @@ namespace FlagRush
                             Mats.TexBox(walls, "Parapet", pc + Vector3.up * (RoofY + ph * 0.5f), FaceSize(n, sw, ph, 0.3f), plaster, pm, true);
                             Mats.TexBox(deco, "ParapetCap", pc + Vector3.up * (RoofY + ph + 0.05f), FaceSize(n, sw + 0.04f, 0.1f, 0.42f), stoneM, 1.5f);
                         }
-                        LadderVisual(deco, c + n * T * 0.5f + n * 0.12f, n, RoofY + 1.1f, iron);
+                        if (ladder) LadderVisual(deco, c + n * T * 0.5f + n * 0.12f, n, RoofY + 1.1f, iron);
                     }
                     else
                     {

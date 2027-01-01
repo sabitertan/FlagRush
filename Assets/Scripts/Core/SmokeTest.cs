@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
 
@@ -23,7 +24,7 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false, climb = false, take = false, stairs = false, rooms = false, heli = false;
+            bool spectate = false, climb = false, take = false, stairs = false, rooms = false, heli = false, upper = false;
             int map = -1, size = -1;
             for (int i = 0; i < args.Length; i++)
             {
@@ -33,6 +34,7 @@ namespace FlagRush
                 if (args[i] == "-smokeStairs") stairs = true;
                 if (args[i] == "-smokeRooms") rooms = true;
                 if (args[i] == "-smokeHeli") heli = true;
+                if (args[i] == "-smokeUpper") upper = true;
                 if (args[i] == "-smokeRoomsAll") { rooms = true; RoomProbe.All = true; }
                 if (i + 1 >= args.Length) continue;
                 if (args[i] == "-smokeOut") outDir = args[i + 1];
@@ -60,6 +62,7 @@ namespace FlagRush
             start = Time.realtimeSinceStartup;
             if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
             if (take) { var tp = gameObject.AddComponent<TakeProbe>(); tp.smoke = this; tp.outDir = outDir; }
+            if (upper) { var up = gameObject.AddComponent<UpperProbe>(); up.smoke = this; up.outDir = outDir; }
             if (heli) { var hp = gameObject.AddComponent<HeliProbe>(); hp.smoke = this; hp.outDir = outDir; }
             if (rooms) { var rp = gameObject.AddComponent<RoomProbe>(); rp.smoke = this; rp.outDir = outDir; }
             if (stairs) { var sp = gameObject.AddComponent<StairProbe>(); sp.smoke = this; sp.outDir = outDir; }
@@ -446,6 +449,63 @@ namespace FlagRush
             p.SetInput(SoldierInput.None);
             yield return new WaitForSeconds(0.5f);
             smoke.Write($"[SMOKE] heli exit: onFoot={(p.Vehicle == null)} playerY={p.Pos.y:F1} alive={p.Alive}");
+        }
+    }
+    /// <summary>-smokeUpper: walks through helipad doorways and walkways into upper floors, and out onto balconies.</summary>
+    public class UpperProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+        public string outDir;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.Player == null || gm.State != GState.Playing) yield return null;
+            var p = gm.Player;
+            var bb = p.GetComponent<BotBrain>();
+            if (bb != null) bb.enabled = false;
+            var exits = gm.Arena.UpperExits();
+            int pads = 0, bridges = 0, balconies = 0;
+            foreach (var e in exits) { if (e.kind == "pad") pads++; else if (e.kind == "bridge") bridges++; else balconies++; }
+            smoke.Write($"[SMOKE] upper: {pads} helipad doorways, {bridges} walkways, {balconies} balconies");
+            var ok = new Dictionary<string, int>(); var tried = new Dictionary<string, int>();
+            var shots = new HashSet<string>();
+            foreach (var e in exits)
+            {
+                tried.TryGetValue(e.kind, out int tk);
+                if (tk >= (e.kind == "balcony" ? 8 : 6)) continue;
+                while (gm.State != GState.Playing) yield return null;
+                if (!p.Alive || p.Vehicle != null) { yield return new WaitForSeconds(4f); if (!p.Alive || p.Vehicle != null) continue; }
+                tried[e.kind] = tk + 1;
+                var cc = p.GetComponent<CharacterController>();
+                cc.enabled = false;
+                p.transform.position = e.from;
+                cc.enabled = true;
+                p.Yaw = Quaternion.LookRotation(e.dir).eulerAngles.y;
+                p.Pitch = 0f;
+                float t0 = Time.time;
+                while (Time.time - t0 < 3.2f)
+                {
+                    p.SetInput(new SoldierInput { move = e.dir, switchTo = -1 });
+                    yield return null;
+                }
+                p.SetInput(SoldierInput.None);
+                yield return new WaitForSeconds(0.3f);
+                bool inRoom = gm.Arena.InRoom(p.Pos);
+                bool good = p.Pos.y > 3.5f && (e.kind == "balcony" ? !inRoom : inRoom);
+                if (good) { ok.TryGetValue(e.kind, out int c); ok[e.kind] = c + 1; }
+                else smoke.Write($"[SMOKE] upper {e.kind} failed: from {e.from} dir {e.dir} ended {p.Pos} inRoom={inRoom}");
+                if (good && shots.Add(e.kind))
+                {
+                    p.Yaw += e.kind == "balcony" ? 150f : 180f;
+                    p.Pitch = 10f;
+                    yield return new WaitForSeconds(0.3f);
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(outDir, "upper_" + e.kind + ".png"));
+                    yield return new WaitForSeconds(0.2f);
+                }
+            }
+            foreach (var k in tried.Keys) { ok.TryGetValue(k, out int c); smoke.Write($"[SMOKE] upper {k}: {c}/{tried[k]} ok"); }
+            smoke.Write("[SMOKE] upper probe done");
         }
     }
 }
