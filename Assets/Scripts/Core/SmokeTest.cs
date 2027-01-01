@@ -24,12 +24,13 @@ namespace FlagRush
         void Start()
         {
             var args = System.Environment.GetCommandLineArgs();
-            bool spectate = false, climb = false, take = false, stairs = false, rooms = false, heli = false, upper = false;
+            bool spectate = false, botClimb = false, climb = false, take = false, stairs = false, rooms = false, heli = false, upper = false;
             int map = -1, size = -1;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "-smokeSpectate") spectate = true;
                 if (args[i] == "-smokeClimb") climb = true;
+                if (args[i] == "-smokeBotClimb") botClimb = true;
                 if (args[i] == "-smokeTake") take = true;
                 if (args[i] == "-smokeStairs") stairs = true;
                 if (args[i] == "-smokeRooms") rooms = true;
@@ -61,6 +62,7 @@ namespace FlagRush
             PlayerPrefs.SetInt("FR3_MapSize", savedSize);   // don't leave the test's map choice in the player's settings
             start = Time.realtimeSinceStartup;
             if (climb) { var cp = gameObject.AddComponent<ClimbProbe>(); cp.smoke = this; cp.outDir = outDir; }
+            if (botClimb) { var bp = gameObject.AddComponent<BotClimbProbe>(); bp.smoke = this; }
             if (take) { var tp = gameObject.AddComponent<TakeProbe>(); tp.smoke = this; tp.outDir = outDir; }
             if (upper) { var up = gameObject.AddComponent<UpperProbe>(); up.smoke = this; up.outDir = outDir; }
             if (heli) { var hp = gameObject.AddComponent<HeliProbe>(); hp.smoke = this; hp.outDir = outDir; }
@@ -112,7 +114,56 @@ namespace FlagRush
                 ScreenCapture.CaptureScreenshot(path);
                 Write("[SMOKE] death screenshot " + path + " by " + gm.KilledBy);
             }
+            StuckWatch(t);
             if (t >= duration || gm.State == GState.MatchOver) Finish(t);
+        }
+
+        // Stuck bots: on foot, alive, playing, goal > 3 m away, moved < 1.5 m in 8 s.
+        readonly Dictionary<Soldier, (Vector3 pos, float since, bool logged)> stuckTrack = new Dictionary<Soldier, (Vector3, float, bool)>();
+        public int StuckEvents, StuckInRoom, LongInRoom;
+        float nextStuckCheck;
+        readonly Dictionary<Soldier, float> roomSince = new Dictionary<Soldier, float>();
+        readonly HashSet<Soldier> roomLogged = new HashSet<Soldier>();
+        int UpstairsSecs;
+
+        void StuckWatch(float t)
+        {
+            if (Time.time < nextStuckCheck) return;
+            nextStuckCheck = Time.time + 1f;
+            foreach (var s in gm.Soldiers)
+            {
+                var bb = s.GetComponent<BotBrain>();
+                // Long stays inside a building (pacing around, can't find the way out).
+                bool inside = bb != null && bb.enabled && s.Alive && s.Vehicle == null && gm.State == GState.Playing && gm.Arena.InRoom(s.Pos) && s.Pos.y < Arena.RoofY - 1f;
+                if (bb != null && bb.enabled && s.Alive && s.Vehicle == null && s.Pos.y > Arena.RoofY - 1f && s.Grounded) UpstairsSecs++;
+                if (!inside) { roomSince.Remove(s); roomLogged.Remove(s); }
+                else
+                {
+                    if (!roomSince.ContainsKey(s)) roomSince[s] = Time.time;
+                    if (Time.time - roomSince[s] > 15f && roomLogged.Add(s))
+                    {
+                        LongInRoom++;
+                        string near = "";
+                        foreach (var o in gm.Soldiers)
+                            if (o != s && o.Alive && Vector3.Distance(o.Pos, s.Pos) < 2.5f) near += $" {o.label}@{o.Pos}{(o.Climbing ? "C" : "")}";
+                        Write($"[SMOKE] LONG-IN-ROOM {s.label} t={t:0} at {s.Pos} goal={bb.DebugGoal} wp={bb.DebugWaypoint} target={bb.DebugTarget} climbing={s.Climbing} grounded={s.Grounded} botClimb={s.BotClimb} {bb.DebugStep} near:{near}");
+                    }
+                }
+                if (bb == null || !bb.enabled || !s.Alive || s.Vehicle != null || gm.State != GState.Playing || !bb.DebugHasGoal ||
+                    Vector3.Distance(s.Pos, bb.DebugGoal) < 3f)
+                { stuckTrack[s] = (s.Pos, Time.time, false); continue; }
+                if (!stuckTrack.TryGetValue(s, out var st) || Vector3.Distance(st.pos, s.Pos) > 1.5f) { stuckTrack[s] = (s.Pos, Time.time, false); continue; }
+                if (!st.logged && Time.time - st.since > 8f)
+                {
+                    bool room = gm.Arena.InRoom(s.Pos);
+                    StuckEvents++; if (room) StuckInRoom++;
+                    string hits = "";
+                    foreach (var c in Physics.OverlapCapsule(s.Pos + Vector3.up * 0.5f, s.Pos + Vector3.up * 1.5f, 0.62f))
+                        if (c.transform.root != s.transform.root) hits += $" {c.name}({c.transform.root.name})@{c.bounds.center}";
+                    Write($"[SMOKE] STUCK {s.label} t={t:0} at {s.Pos} inRoom={room} goal={bb.DebugGoal} wp={bb.DebugWaypoint} touching:{hits}");
+                    stuckTrack[s] = (st.pos, st.since, true);
+                }
+            }
         }
 
         int deathShots, lastDeathShot = -1;
@@ -120,7 +171,28 @@ namespace FlagRush
         void Finish(float t)
         {
             enabled = false;
-            Write($"[SMOKE] done after {t:0.0}s state={gm.State} rounds R{gm.RoundWins(Team.Red)}-B{gm.RoundWins(Team.Blue)} errors={errors}");
+            Write($"[SMOKE] done after {t:0.0}s state={gm.State} rounds R{gm.RoundWins(Team.Red)}-B{gm.RoundWins(Team.Blue)} errors={errors} stuck={StuckEvents} stuckInRoom={StuckInRoom} longInRoom={LongInRoom} upstairsBotSecs={UpstairsSecs} climbs={BotBrain.ClimbsDone} drops={BotBrain.DropsDone} stepFails={BotBrain.StepFails}");
+            // Nav check: every upper floor and roof tile should be reachable from the ground.
+            {
+                var a = gm.Arena;
+                int tiles = 0, bad = 0;
+                string ex = "";
+                for (int y = 0; y < a.H; y++)
+                for (int x = 0; x < a.W; x++)
+                {
+                    Vector3 c = a.TileXZ(x, y);
+                    if (!a.InRoom(c)) continue;
+                    for (int l = 1; l <= 2; l++)
+                    {
+                        Vector3 p = c + Vector3.up * (l == 1 ? Arena.RoofY : Arena.Roof3Y);
+                        tiles++;
+                        if (!BotNav.Nearest(p, 1f, out var q) || Mathf.Abs(q.y - p.y) > 0.5f) { tiles--; continue; }
+                        if (!BotNav.Reachable(a.Base(x < a.W / 2 ? Team.Red : Team.Blue), q)) { bad++; if (ex.Length < 200) ex += $" ({x},{y})L{l}"; }
+                    }
+                }
+                Write($"[SMOKE] nav bake={BotNav.BakeSeconds:0.00}s links={BotNav.LinkCount} upper tiles={tiles} unreachable={bad}{ex}");
+            }
+            foreach (var e in BotBrain.DebugEvents) Write("[SMOKE] event " + e);
             foreach (var s in gm.Soldiers)
                 Write($"[SMOKE]   {s.team} {s.label,-8} K{s.kills} D{s.deaths} HS{s.headshots} C{s.caps} R{s.returns}");
             if (firstError.Length > 0) Write("[SMOKE] first error: " + firstError);
@@ -136,6 +208,61 @@ namespace FlagRush
             foreach (var v in gm.Vehicles)
                 sb.Append($"[{v.homeTeam.ToString()[0]}{v.type.ToString()[0]} hp{v.Hp:0} {(v.Driver != null ? v.Driver.name : "-")} {v.ForwardSpeed:0.0}{(v.Flies ? $" y{v.transform.position.y:0}{(v.OnPad ? " pad" : "")}{(v.Driver != null && v.Driver.GetComponent<BotBrain>() != null ? " " + v.Driver.GetComponent<BotBrain>().FlyDebug : "")}" : "")}]");
             return sb.ToString();
+        }
+    }
+
+    /// <summary>
+    /// -smokeBotClimb: puts a bot next to floor hatch ladders with a goal on the floor above and logs every frame of its climb.
+    /// </summary>
+    public class BotClimbProbe : MonoBehaviour
+    {
+        public SmokeTest smoke;
+
+        System.Collections.IEnumerator Start()
+        {
+            var gm = GetComponent<GameManager>();
+            while (gm.State != GState.Playing) yield return null;
+            yield return new WaitForSeconds(0.5f);
+            int ok = 0, tried = 0;
+            var hatches = gm.Arena.Ladders.FindAll(l => l.hatch && l.bottom.y < 1f);
+            for (int k = 0; k < Mathf.Min(6, hatches.Count); k++)
+            {
+                var lad = hatches[k * hatches.Count / Mathf.Min(6, hatches.Count)];
+                Soldier bot = null;
+                foreach (var s in gm.Soldiers) if (s != gm.Player && s.Alive && s.Vehicle == null && s.GetComponent<BotBrain>() != null) { bot = s; break; }
+                if (bot == null) break;
+                var bb = bot.GetComponent<BotBrain>();
+                Vector3 goal = Vector3.zero;
+                bool found = false;
+                foreach (var d in new[] { Vector3.forward, Vector3.back, Vector3.left, Vector3.right })
+                    if (!found && BotNav.Nearest(new Vector3(lad.bottom.x, lad.top, lad.bottom.z) + d * 2f, 0.6f, out goal) && Mathf.Abs(goal.y - lad.top) < 0.3f) found = true;
+                Vector3 start = Vector3.zero;
+                bool sfound = false;
+                foreach (var d in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+                    if (!sfound && BotNav.Nearest(lad.bottom + d * 2.5f, 0.5f, out start) && start.y < 0.5f && BotNav.Reachable(start, lad.bottom)) sfound = true;
+                if (!found || !sfound) { smoke.Write($"[SMOKE] botclimb {k} skip ladder={lad.bottom} goal={found} start={sfound}"); continue; }
+                tried++;
+                var cc = bot.GetComponent<CharacterController>();
+                cc.enabled = false; bot.transform.position = start + Vector3.up * 0.05f; cc.enabled = true;
+                bb.DebugForceGoal = goal;
+                float t0 = Time.time, nextLog = 0f;
+                bool done = false;
+                while (Time.time - t0 < 7f && bot.Alive)
+                {
+                    if (Time.time >= nextLog)
+                    {
+                        nextLog = Time.time + 0.15f;
+                        Vector3 off = bot.Pos - lad.bottom; off.y = 0f;
+                        smoke.Write($"[SMOKE] botclimb {k} t={Time.time - t0:0.00} y={bot.Pos.y:0.00} off={off.magnitude:0.00} climbing={bot.Climbing} botClimb={bot.BotClimb} grounded={bot.Grounded} wp={bb.DebugWaypoint} {bb.DebugMove}");
+                    }
+                    if (bot.Pos.y > lad.top - 0.3f && bot.Grounded) { done = true; break; }
+                    yield return null;
+                }
+                if (done) ok++;
+                smoke.Write($"[SMOKE] botclimb {k} result up={done} y={bot.Pos.y:0.00}");
+                bb.DebugForceGoal = null;
+            }
+            smoke.Write($"[SMOKE] botclimb summary {ok}/{tried}");
         }
     }
 

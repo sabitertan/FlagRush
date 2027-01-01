@@ -52,6 +52,7 @@ namespace FlagRush
 
         Rigidbody rb;
         BoxCollider box;
+        UnityEngine.AI.NavMeshObstacle navObstacle;
         Transform visual, turret, barrel, muzzle, rotor, tailRotor;
         float spool, rotorAngle, groundRoll, visRoll;
         Vector3 seatLocal, padPos;
@@ -97,6 +98,10 @@ namespace FlagRush
             rb.linearDamping = 0f;
             rb.angularDamping = 0f;
             box = gameObject.AddComponent<BoxCollider>();
+            navObstacle = gameObject.AddComponent<UnityEngine.AI.NavMeshObstacle>();
+            navObstacle.carving = true;
+            navObstacle.carveOnlyStationary = true;
+            navObstacle.carvingTimeToStationary = 0.5f;
             visual = new GameObject("Visual").transform;
             visual.SetParent(transform, false);
 
@@ -446,6 +451,13 @@ namespace FlagRush
         {
             var gm = GameManager.I;
             float dt = Time.deltaTime;
+            if (navObstacle != null)
+            {
+                // A parked vehicle carves its footprint out of the bots' NavMesh (not while flying, or once wrecked).
+                navObstacle.enabled = Alive && !(Flies && !Landed);
+                navObstacle.center = box.center;
+                navObstacle.size = box.size + new Vector3(0.2f, 0f, 0.2f);
+            }
             if (Alive && visual != null)
             {
                 float k = 1f - Mathf.Exp(-12f * dt);

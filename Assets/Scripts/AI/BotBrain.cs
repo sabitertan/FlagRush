@@ -19,9 +19,23 @@ namespace FlagRush
 
         Soldier s;
         List<Vector3> path = new List<Vector3>();
-        int idx;
+        readonly List<BotNav.Step> steps = new List<BotNav.Step>();
+        int idx, stepAt = -1;
+        float stepT;
+        bool navBusy, pathFailed;
+        Vector3? climbLook;
+        // Smoke-test counters: ladder climbs and drops bots finished, and ones they gave up on.
+        public static int ClimbsDone, DropsDone, StepFails;
+        public static readonly List<string> DebugEvents = new List<string>();
+        bool wasClimbing; Vector3 lastMoveOut;
+        float dbgMaxY; int dbgClimbFrames; string dbgLadder = "";
+        public string DebugStep => $"maxY={dbgMaxY:0.00} climbFrames={dbgClimbFrames} {dbgLadder}";
         Vector3 goal;
         bool hasGoal;
+        public Vector3 DebugGoal => goal;
+        public bool DebugHasGoal => hasGoal;
+        public string DebugTarget => target != null ? target.label : targetVeh != null ? targetVeh.DisplayName : "-";
+        public string DebugWaypoint => idx < path.Count ? path[idx].ToString() + " " + StepAt(idx) + " (" + idx + "/" + path.Count + ")" : "none";
         float repathT, thinkT, scanT, rideStuckT;
         Soldier target;
         Vector3 targetPoint;
@@ -29,8 +43,10 @@ namespace FlagRush
         float strafeSign = 1f, strafeT;
         Vector3 patrol;
         float patrolT;
+        bool patrolUp, perched;
         Vector3 lastPos;
-        float stuckT, lastSwitch, nextJump;
+        float stuckT, lastSwitch, nextJump, wiggleUntil;
+        Vector3 wiggleDir;
         float noise;
         Vehicle wantVehicle, targetVeh;
         float driveStuckT, reverseUntil, rideStart = -1f;
@@ -100,7 +116,8 @@ namespace FlagRush
 
             var inp = SoldierInput.None;
             Vector3 move = FollowPath(gm);
-            bool special = false;
+            bool special = navBusy;
+            bool upstairs = s.Pos.y > Arena.RoofY - 1f;
             if (boardHeli != null)
             {
                 var bm = BoardMove(gm, ref inp);
@@ -109,7 +126,8 @@ namespace FlagRush
             else if (OnRoof(gm)) { move = RoofEscape(gm); special = true; }
             float turn = Mathf.Lerp(90f, 260f, skill);
 
-            if (target != null || targetVeh != null)
+            if (climbLook.HasValue) Look(climbLook.Value, 600f, dt);
+            else if (target != null || targetVeh != null)
             {
                 Vector3 eye = s.EyePos;
                 Vector3 tp = targetVeh != null ? targetVeh.Center : target.Pos + Vector3.up * aimHeight;
@@ -137,7 +155,7 @@ namespace FlagRush
                 inp.aim = s.CurrentIndex == 2 && dist > 20f || (s.CurrentIndex == 0 && dist > 28f && skill > 0.6f);
 
                 // Duel movement: strafe and hop (carriers just run).
-                if (s.Carrying == null && dist < 30f && !special)
+                if (s.Carrying == null && dist < 30f && !special && !upstairs)
                 {
                     strafeT -= dt;
                     if (strafeT <= 0f) { strafeSign = -strafeSign; strafeT = Random.Range(0.9f, 2f); }
@@ -168,18 +186,19 @@ namespace FlagRush
             }
 
             // Dodge when shot at.
-            if (Time.time - s.LastDamagedTime < 0.25f && s.DashCharge01 >= 1f && Random.value < skill * 0.12f)
+            if (!special && !upstairs && Time.time - s.LastDamagedTime < 0.25f && s.DashCharge01 >= 1f && Random.value < skill * 0.12f)
             {
                 Vector3 side = Vector3.Cross(Vector3.up, s.transform.forward) * (Random.value < 0.5f ? 1f : -1f);
                 if (gm.Arena.HasClearPath(s.Pos, s.Pos + side * 3f, 0.4f)) { move = side; inp.dash = true; }
             }
             // Carrier bursts home on open ground.
-            if (s.Carrying != null && s.DashCharge01 >= 1f && move.sqrMagnitude > 0.5f &&
+            if (!special && !upstairs && s.Carrying != null && s.DashCharge01 >= 1f && move.sqrMagnitude > 0.5f &&
                 gm.Arena.HasClearPath(s.Pos, s.Pos + move * 5f, 0.4f) && Random.value < skill * dt * 0.5f)
                 inp.dash = true;
 
-            // Stuck: hop, re-path and wiggle.
-            if (!special && move.sqrMagnitude > 0.05f && (s.Pos - lastPos).sqrMagnitude < 0.0009f)
+            // Stuck: hop, re-path and wiggle for a moment.
+            if (!special && Time.time < wiggleUntil) move = wiggleDir;
+            else if (!special && move.sqrMagnitude > 0.05f && (s.Pos - lastPos).sqrMagnitude < 0.0009f)
             {
                 stuckT += dt;
                 if (stuckT > 0.5f)
@@ -188,13 +207,18 @@ namespace FlagRush
                     inp.jump = true;
                     Repath(gm);
                     Vector2 r = Random.insideUnitCircle.normalized;
-                    move = new Vector3(r.x, 0f, r.y);
+                    wiggleDir = new Vector3(r.x, 0f, r.y);
+                    if (Vector3.Dot(wiggleDir, move) < -0.3f) wiggleDir = -wiggleDir;
+                    wiggleUntil = Time.time + 0.45f;
+                    move = wiggleDir;
                 }
             }
             else stuckT = 0f;
             lastPos = s.Pos;
 
             inp.move = move;
+            lastMoveOut = move;
+            if (DebugForceGoal.HasValue) DebugMove = $"move={move} special={special} busy={navBusy} kind={StepAt(idx)} idx={idx}/{path.Count}";
             inp.sprint = (target == null || s.Carrying != null) && move.sqrMagnitude > 0.5f;
             s.SetInput(inp);
         }
@@ -299,8 +323,12 @@ namespace FlagRush
             }
         }
 
+        public Vector3? DebugForceGoal;   // smoke probes: go here and nowhere else
+        public string DebugMove = "";
+
         void ChooseGoal(GameManager gm)
         {
+            if (DebugForceGoal.HasValue) { SetGoal(gm, DebugForceGoal.Value); return; }
             var arena = gm.Arena;
             Flag mine = gm.FlagOf(s.team), theirs = gm.FlagOf(s.team.Other());
             Vector3 myBase = arena.Base(s.team);
@@ -325,13 +353,19 @@ namespace FlagRush
             else
             {
                 patrolT -= 0.3f;
-                if (patrolT <= 0f || Vector3.Distance(s.Pos, patrol) < 1.5f)
+                bool reached = Vector3.Distance(s.Pos, patrol) < 1.5f;
+                // Now and then a defender takes a perch upstairs or on a roof near the base and holds it a while.
+                if (reached && patrolUp && !perched) { perched = true; patrolT = Random.Range(6f, 11f); }
+                if (patrolT <= 0f || (reached && !patrolUp))
                 {
-                    patrol = arena.RandomOpenNear(myBase, Arena.T * 3.3f);
-                    patrolT = Random.Range(3f, 6f);
+                    perched = false;
+                    Vector3 up = Vector3.zero;
+                    patrolUp = Random.value < 0.35f && arena.RandomUpperNear(myBase, Arena.T * 4f, out up);
+                    patrol = patrolUp ? up : arena.RandomOpenNear(myBase, Arena.T * 3.3f);
+                    patrolT = patrolUp ? Random.Range(16f, 24f) : Random.Range(3f, 6f);
                 }
                 g = patrol;
-                if (target != null && Vector3.Distance(target.Pos, myBase) < 25f) g = target.Pos;
+                if (target != null && Vector3.Distance(target.Pos, myBase) < 25f && !(perched && seen > 0f)) g = target.Pos;
             }
 
             if (s.Carrying == null && s.Vehicle == null)
@@ -342,13 +376,13 @@ namespace FlagRush
             wantVehicle = null;
             if (boardHeli != null && BoardValid())
             {
-                SetGoal(gm, s.Pos.y > Arena.RoofY - 0.7f ? boardHeli.transform.position : LadderFoot(boardLad));
+                SetGoal(gm, boardHeli.transform.position);
                 return;
             }
             if (s.Vehicle == null && (role == BotRole.Attacker || s.Carrying != null) && target == null &&
                 Vector3.Distance(s.Pos, g) > 45f && TryClaimHeli(gm))
             {
-                SetGoal(gm, LadderFoot(boardLad));
+                SetGoal(gm, boardHeli.transform.position);
                 return;
             }
             if (s.Vehicle == null && (role == BotRole.Attacker || s.Carrying != null) && target == null &&
@@ -408,22 +442,17 @@ namespace FlagRush
 
         static Vector3 LadderFoot(Arena.Ladder l) => l.bottom - l.inward * 0.6f;
 
-        bool OnRoof(GameManager gm) => s.Pos.y > Arena.RoofY - 0.7f && gm.Arena.IsBlockedAt(s.Pos) && !s.Climbing;
+        bool OnRoof(GameManager gm) => s.Pos.y > Arena.RoofY - 0.7f && gm.Arena.IsBlockedAt(s.Pos) && !s.Climbing &&
+                                       (pathFailed || !BotNav.OnMesh(s.Pos, 0.6f));
 
-        /// <summary>Movement while boarding; null when the normal path should be used (walking to the ladder).</summary>
+        /// <summary>Movement while boarding: on the pad's roof walk to the helicopter and get in; null to follow the path there.</summary>
         Vector3? BoardMove(GameManager gm, ref SoldierInput inp)
         {
-            var lad = boardLad;
-            if (s.Climbing) return lad.inward;
-            if (s.Pos.y > lad.top - 0.7f)
-            {
-                Vector3 to = boardHeli.transform.position - s.Pos; to.y = 0f;
-                if (to.magnitude < Soldier.EnterRange + boardHeli.Radius * 0.6f - 0.6f) inp.use = true;
-                return to.normalized;
-            }
-            Vector3 tf = LadderFoot(lad) - s.Pos; tf.y = 0f;
-            if (tf.magnitude < 1.3f) { s.BotClimb = true; return lad.inward; }
-            return null;
+            if (s.Climbing || s.Pos.y < Arena.RoofY - 0.7f || !gm.Arena.IsBlockedAt(s.Pos)) return null;
+            Vector3 to = boardHeli.transform.position - s.Pos; to.y = 0f;
+            if (to.magnitude > 9f) return null;
+            if (to.magnitude < Soldier.EnterRange + boardHeli.Radius * 0.6f - 0.6f) inp.use = true;
+            return to.normalized;
         }
 
         /// <summary>Stuck up on a roof (helicopter gone, or landed there): walk out through the ladder gap and drop down.</summary>
@@ -586,34 +615,141 @@ namespace FlagRush
 
         void Repath(GameManager gm)
         {
-            path = gm.Arena.FindPath(s.Pos, goal, s.Vehicle != null ? s.Vehicle.Width : 0f);
+            // Never re-plan halfway up a ladder or in mid-drop: the new path would start from the wrong floor.
+            if (s.Vehicle == null && (s.Climbing || (navBusy && !s.Grounded))) { repathT = 0.3f; return; }
+            if (s.Vehicle != null)
+            {
+                // Vehicles keep to the street grid (it knows stair widths and keeps them out of buildings).
+                path = gm.Arena.FindPath(s.Pos, goal, s.Vehicle.Width);
+                steps.Clear();
+                for (int i = 0; i < path.Count; i++) steps.Add(BotNav.Step.Walk);
+                pathFailed = false;
+            }
+            else
+            {
+                // On foot: Unity AI Navigation (NavMesh baked from the arena, ladders as links).
+                pathFailed = !BotNav.FindPath(s.Pos, goal, path, steps);
+                // No route at all (standing somewhere off the NavMesh, say an overpass a helicopter left us on):
+                // head for the nearest walkable spot and try again from there.
+                if (path.Count == 0 && BotNav.Nearest(s.Pos, 10f, out var back) && (back - s.Pos).sqrMagnitude > 0.04f)
+                {
+                    path.Add(back);
+                    steps.Add(BotNav.Step.Walk);
+                }
+            }
             idx = 0;
+            stepAt = -1;
             repathT = 1.2f;
         }
 
+        BotNav.Step StepAt(int i) => i >= 0 && i < steps.Count ? steps[i] : BotNav.Step.Walk;
+
+        static Vector3 Flat(Vector3 v) { v.y = 0f; return v.sqrMagnitude > 1e-6f ? v.normalized : Vector3.forward; }
+
         Vector3 FollowPath(GameManager gm)
         {
-            if (!hasGoal || path.Count == 0) return Vector3.zero;
-            var arena = gm.Arena;
-            for (int k = 0; k < 3 && idx < path.Count - 1; k++)
-            {
-                if (arena.HasClearPath(s.Pos, path[idx + 1], 0.55f)) idx++;
-                else break;
-            }
+            climbLook = null;
+            navBusy = false;
+            if (!hasGoal || path.Count == 0) { if (boardHeli == null) s.BotClimb = false; return Vector3.zero; }
             if (idx >= path.Count) return Vector3.zero;
+            if (idx != stepAt) { stepAt = idx; stepT = 0f; dbgMaxY = s.Pos.y; dbgClimbFrames = 0; dbgLadder = ""; }
+            stepT += Time.deltaTime;
+            var kind = StepAt(idx);
+            if (kind == BotNav.Step.Climb) return ClimbStep(gm);
+            if (kind == BotNav.Step.Drop) return DropStep(gm);
+            if (boardHeli == null) s.BotClimb = false;
+
+            // NavMesh corners are already string-pulled and kept clear of walls by the agent radius: hit them closely.
             Vector3 to = path[idx] - s.Pos; to.y = 0f;
             float d = to.magnitude;
             bool last = idx == path.Count - 1;
-            if (d < (last ? 0.4f : 0.9f))
+            if (d < (last ? 0.4f : 0.45f))
             {
                 idx++;
                 if (idx >= path.Count) return Vector3.zero;
+                var nk = StepAt(idx);
+                if (nk != BotNav.Step.Walk) return to.normalized * 0.3f;
                 to = path[idx] - s.Pos; to.y = 0f;
                 d = to.magnitude;
+                last = idx == path.Count - 1;
             }
             Vector3 dir = to / Mathf.Max(d, 0.001f);
             if (last && d < 1.5f) dir *= Mathf.Clamp01(d / 1.5f);
             return dir;
+        }
+
+        /// <summary>Climb step: walk to the ladder, climb it (facing the way out at the top for a hatch), step off.</summary>
+        Vector3 ClimbStep(GameManager gm)
+        {
+            navBusy = true;
+            Vector3 wp = path[idx];
+            if (!gm.Arena.LadderOfStep(wp, out var lad) || stepT > 10f)
+            {
+                StepFails++;
+                s.BotClimb = false;
+                navBusy = false;
+                Repath(gm);
+                stepT = 0f;
+                return Vector3.zero;
+            }
+            Vector3 exit = idx + 1 < path.Count ? path[idx + 1] : wp;
+            dbgMaxY = Mathf.Max(dbgMaxY, s.Pos.y);
+            if (s.Climbing) dbgClimbFrames++;
+            if (wasClimbing && !s.Climbing && s.Pos.y < lad.top - 0.5f && DebugEvents.Count < 40)
+            {
+                Vector3 off = s.Pos - lad.bottom; off.y = 0f;
+                bool at0 = gm.Arena.LadderAt(s.Pos, out var l0);
+                DebugEvents.Add($"{s.label} fell off y={s.Pos.y:0.00} off={off.magnitude:0.00} botClimb={s.BotClimb} ladderAt={at0} same={(at0 && (l0.bottom - lad.bottom).sqrMagnitude < 0.01f)} hurt={Time.time - s.LastDamagedTime < 0.5f} target={DebugTarget} grounded={s.Grounded} fwd={s.transform.forward} lastMove={lastMoveOut}");
+            }
+            wasClimbing = s.Climbing;
+            if (s.Pos.y > lad.top - 0.4f && !s.Climbing)
+            {
+                s.BotClimb = false;
+                ClimbsDone++;
+                idx++;
+                return Flat(exit - s.Pos);
+            }
+            s.BotClimb = true;
+            Vector3 face = lad.hatch ? Flat(exit - lad.bottom) : lad.inward;
+            climbLook = s.EyePos + face * 10f;
+            if (s.Climbing) return lad.hatch ? Flat(s.transform.forward) : lad.inward;
+            if (lad.hatch)
+            {
+                Vector3 to = lad.bottom - s.Pos; to.y = 0f;
+                return to.magnitude < 0.15f ? Flat(s.transform.forward) : to.normalized;
+            }
+            // Line up square with the ladder first, then push into it.
+            Vector3 tf = lad.bottom - lad.inward * 0.6f - s.Pos; tf.y = 0f;
+            Vector3 side = Vector3.Cross(Vector3.up, lad.inward);
+            float lat = Vector3.Dot(s.Pos - lad.bottom, side);
+            if (tf.magnitude < 1.3f && Mathf.Abs(lat) < 0.3f) return (lad.inward - side * lat * 2f).normalized;
+            return tf.magnitude > 0.05f ? tf.normalized : lad.inward;
+        }
+
+        /// <summary>Drop step: walk over the hatch (or out through the ladder gap) and fall to the floor below.</summary>
+        Vector3 DropStep(GameManager gm)
+        {
+            navBusy = true;
+            s.BotClimb = false;
+            Vector3 wp = path[idx];
+            if (s.Pos.y < wp.y + 0.9f && s.Grounded)
+            {
+                DropsDone++;
+                idx++;
+                return Vector3.zero;
+            }
+            if (stepT > 8f)
+            {
+                StepFails++;
+                navBusy = false;
+                Repath(gm);
+                stepT = 0f;
+                return Vector3.zero;
+            }
+            Vector3 to = wp - s.Pos; to.y = 0f;
+            float d = to.magnitude;
+            if (d < 0.12f || s.Pos.y < wp.y + 2.5f) return Vector3.zero;
+            return to / d * (d < 0.8f ? 0.45f : 1f);
         }
     }
 }

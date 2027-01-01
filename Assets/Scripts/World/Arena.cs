@@ -673,11 +673,39 @@ namespace FlagRush
                 Vector3 p = a + d * (i / (float)steps);
                 var t = WorldToTile(p);
                 if (IsBlocked(t.x, t.y)) return false;
-                if (t != prev) { if (!Connected(prev, t)) return false; prev = t; }
-                if (radius > 0f && (IsBlockedAt(p + perp) || IsBlockedAt(p - perp))) return false;
+                if (t != prev)
+                {
+                    if (!Connected(prev, t)) return false;
+                    if (Hollow(prev.x, prev.y) != Hollow(t.x, t.y) && !DoorwayCrossing(a, d, prev, t, radius)) return false;
+                    prev = t;
+                }
+                if (radius > 0f && (SideBlocked(t, p + perp) || SideBlocked(t, p - perp))) return false;
                 if (NearPost(p, radius + 0.35f)) return false;
             }
             return true;
+        }
+
+        /// <summary>Body edge test: blocked, or over a room wall (room walls stand on tile edges, so the tile itself is open).</summary>
+        bool SideBlocked(Vector2Int centre, Vector3 q)
+        {
+            var u = WorldToTile(q);
+            if (IsBlocked(u.x, u.y)) return true;
+            if (u == centre) return false;
+            bool hc = Hollow(centre.x, centre.y), hu = Hollow(u.x, u.y);
+            return hc != hu || (hc && room[u.x, u.y] != room[centre.x, centre.y]);
+        }
+
+        /// <summary>Does the segment a..a+d pass the doorway between tiles p and q close enough to its middle for a body of this radius?</summary>
+        bool DoorwayCrossing(Vector3 a, Vector3 d, Vector2Int p, Vector2Int q, float radius)
+        {
+            if (p.x != q.x && p.y != q.y) return false;
+            Vector3 cp = TileXZ(p.x, p.y), cq = TileXZ(q.x, q.y);
+            Vector3 e = (cp + cq) * 0.5f, nrm = (cq - cp).normalized, along = new Vector3(-nrm.z, 0f, nrm.x);
+            a.y = 0f;
+            float dn = Vector3.Dot(d, nrm);
+            if (Mathf.Abs(dn) < 0.001f) return false;
+            Vector3 c = a + d * (Vector3.Dot(e - a, nrm) / dn);
+            return Mathf.Abs(Vector3.Dot(c - e, along)) < Mathf.Max(0.2f, 0.72f - radius);
         }
 
         public Vector2Int NearestOpen(Vector2Int t)
@@ -723,6 +751,34 @@ namespace FlagRush
 
         /// <summary>Grid path. Vehicles stay on the streets: no stairs, no terraces.</summary>
         /// <param name="vehicleWidth">0 for people; a vehicle's width keeps it off stairs too narrow for it.</param>
+        /// <summary>The ladder a climb step of a bot's path goes up (the step's point is the ladder's foot, at its top's height).</summary>
+        public bool LadderOfStep(Vector3 step, out Ladder found)
+        {
+            foreach (var l in Ladders)
+            {
+                Vector3 d = l.bottom - step; d.y = 0f;
+                if (d.sqrMagnitude < 0.01f && Mathf.Abs(l.top - step.y) < 0.05f) { found = l; return true; }
+            }
+            found = default;
+            return false;
+        }
+
+        /// <summary>A random spot on an upper floor or a roof near a point that bots can walk to (defenders like a high perch).</summary>
+        public bool RandomUpperNear(Vector3 center, float radius, out Vector3 p)
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                Vector2 r = Random.insideUnitCircle * radius;
+                var t = WorldToTile(center + new Vector3(r.x, 0f, r.y));
+                if (!Hollow(t.x, t.y) || hatchTile[t.x, t.y] || roofHatch[t.x, t.y]) continue;
+                float h = Random.value < 0.55f ? RoofY : Roof3Y;
+                if (!BotNav.Nearest(TileXZ(t.x, t.y) + Vector3.up * h, 1f, out p) || Mathf.Abs(p.y - h) > 0.5f) continue;
+                if (BotNav.Reachable(center, p)) return true;
+            }
+            p = center;
+            return false;
+        }
+
         public List<Vector3> FindPath(Vector3 fromW, Vector3 toW, float vehicleWidth = 0f)
         {
             var result = new List<Vector3>();

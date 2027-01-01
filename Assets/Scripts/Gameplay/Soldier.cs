@@ -506,14 +506,13 @@ namespace FlagRush
 
         /// <summary>
         /// Ladders: walk into one (W) to climb, S to go down, Space to jump off. At the top you are pushed onto the roof
-        /// (or off the hatch). Only players climb; bots keep to the ground so they never get stranded on a roof.
+        /// (or off the hatch). Bots climb only when their path (or a helicopter run) tells them to (BotClimb).
         /// </summary>
         bool Climb(float dt)
         {
             var gm = GameManager.I;
             NearLadder = false;
             if ((!isHuman && !BotClimb) || gm == null || gm.Arena == null || !gm.Arena.LadderAt(transform.position, out var lad)) { Climbing = false; return false; }
-            if (!isHuman && lad.hatch) { Climbing = false; return false; }
             NearLadder = true;
             Vector3 pos = transform.position;
             Vector3 fwd = transform.forward; fwd.y = 0f; fwd.Normalize();

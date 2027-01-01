@@ -247,6 +247,7 @@ namespace FlagRush
             Arena.T = Arena.SizeOptions[Mathf.Clamp(mapSize, 0, Arena.SizeOptions.Length - 1)];
             Arena = Arena.Build(index, ArenaRoot);
             ApplyTheme(Arena.Look);
+            BotNav.Build(Arena, ArenaRoot);   // bake before vehicles and flags exist: they aren't walkable ground
             Vehicles.Clear();
             foreach (var vs in Arena.VehicleSpawns)
             {
